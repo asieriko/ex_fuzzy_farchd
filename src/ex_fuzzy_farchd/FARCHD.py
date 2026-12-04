@@ -19,6 +19,7 @@ IEEE TRANSACTIONS ON FUZZY SYSTEMS
 DOI: 10.1109/TFUZZ.2011.2147794
 """
 import numpy as np
+from sklearn.base import BaseEstimator, ClassifierMixin
 
 from src.ex_fuzzy_farchd.common.fuzzy_partitions import (
     generate_fuzzy_partitions_lims,
@@ -28,7 +29,7 @@ from src.ex_fuzzy_farchd.farchd_functions.stage2 import stage2
 from src.ex_fuzzy_farchd.farchd_functions.stage1 import stage1
 
 
-class FARCHD:
+class FARCHD(ClassifierMixin, BaseEstimator):
     """
     FARCHD class to implement the FARCHD algorithm for fuzzy rule-based classification.
 
@@ -56,61 +57,6 @@ class FARCHD:
         self.rules = None
         self.classes_dict = classes_dict
 
-    def get_params(self, deep=True):
-        """
-        Get parameters for this estimator.
-
-        Parameters:
-        -----------
-        deep : bool, default=True
-            If True, will return the parameters for this estimator and
-            contained subobjects that are estimators.
-
-        Returns:
-        --------
-        params : dict
-            Parameter names mapped to their values.
-        """
-        # FIXME: deep=False for us?? we have no sub-estimators
-        return {
-            'partitions': self.partitions,
-            'classes_dict': self.classes_dict,
-            'n_labels': self.n_labels,
-            'max_depth': self.max_depth,
-            'min_support': self.min_support,
-            'maxconf': self.maxconf,
-            'kt': self.kt,
-            'pop': self.pop,
-            'evaluations': self.evaluations,
-            'BITSGENE': self.BITSGENE,
-            'delta': self.delta
-        }
-
-    def set_params(self, **params):
-        """
-        Set the parameters of this estimator.
-
-        The method works on simple estimators as well as on nested objects
-        (such as pipelines). The latter have parameters of the form
-        ``<component>__<parameter>`` so that it's possible to update each
-        component of a nested object.
-
-        Parameters:
-        -----------
-        **params : dict
-            Estimator parameters.
-
-        Returns:
-        --------
-        self : estimator instance
-            Estimator instance.
-        """
-        for parameter, value in params.items():
-            if hasattr(self, parameter):
-                setattr(self, parameter, value)
-            else:
-                raise ValueError(f"Invalid parameter {parameter} for estimator {type(self).__name__}")
-        return self
 
     def fit(self, x, y):
         """

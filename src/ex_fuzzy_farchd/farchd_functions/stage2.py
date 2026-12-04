@@ -89,7 +89,7 @@ def stage2(rules, x, y, partitions, kt: int):
     for class_j in classes:
         candidate_rule_set = [rule for rule in rules if rule.class_j == class_j]
         if len(candidate_rule_set) == 0:
-             continue
+            continue
         in_class = (y == class_j)
         # The matching degrees do not change between iterations: compute them once
         degrees = matching_degrees(candidate_rule_set, x, partitions)

@@ -42,7 +42,7 @@ class FARCHD(ClassifierMixin, BaseEstimator):
     def __init__(self, partitions: list=None, classes_dict: dict=None,
                  n_labels: int=5, max_depth: int=3, min_support: float=0.05,
                  maxconf: float=0.8, kt: int=2, pop: int=50,
-                 evaluations: int=15000, BITSGENE: int=30, delta: float=0.2, verbose: bool=False):
+                 evaluations: int=15000, BITSGENE: int=30, delta: float=0.2, verbose: bool=False, variant: str="paper"):
 
         # Algorithm parameters
         self.n_labels = n_labels
@@ -54,6 +54,8 @@ class FARCHD(ClassifierMixin, BaseEstimator):
         self.evaluations = evaluations
         self.BITSGENE = BITSGENE
         self.delta = delta
+        # "paper": Alcala-Fdez et al. (2011); "keel": KEEL's implementation
+        self.variant = variant
         self.verbose = verbose
 
         self.partitions = partitions
@@ -92,7 +94,7 @@ class FARCHD(ClassifierMixin, BaseEstimator):
         self._log(f"Stage 1: {len(items)} rules")
         items = stage2(items, x, y, self.partitions_, self.kt)
         self._log(f"Stage 2: {len(items)} rules")
-        self.rules_ = stage3(items, x, y, self.partitions_, self.classes_dict_, self.pop, self.evaluations, self.BITSGENE, self.delta)
+        self.rules_ = stage3(items, x, y, self.partitions_, self.classes_dict_, self.pop, self.evaluations, self.BITSGENE, self.delta, self.variant)
         self._log(f"Stage 3: {sum(len(rule_base) for rule_base in self.rules_)} rules")
         return self
     

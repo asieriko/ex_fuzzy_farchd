@@ -167,14 +167,20 @@ def start_population(rules, partitions, x, y, classes_dict, pop, delta):
 
 
 # Stage 3. Rule Selection and Lateral Tuning
-def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BITSGENE: int, delta: float):
+VARIANTS = ("paper", "keel")
+
+
+def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BITSGENE: int, delta: float, variant: str = "paper"):
     """
-    CHC genetic algorithm for rule selection and lateral tuning, as in KEEL FARC-HD
-    (Population.Generation).
+    CHC genetic algorithm for rule selection and lateral tuning.
 
     :param evaluations: maximum number of chromosome evaluations (KEEL default 15000).
+    :param variant: "paper" (default) follows Alcala-Fdez et al. (2011); "keel" follows
+        KEEL's implementation (Population.Generation) where it differs from the paper.    
     :return: the rule base of the best chromosome.
     """
+    if variant not in VARIANTS:
+        raise ValueError(f"Unknown variant {variant!r}; use one of {VARIANTS}.")
     def evaluate(chromosome):
         return chromosome_evaluation_exfuzzy(chromosome, rules, partitions, classes_dict, x, y, delta)
  
@@ -210,10 +216,10 @@ def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BI
         has_new = bool(np.any(best >= len(population)))
         population = [joined[i] for i in best]
         fitnesses = list(joined_fitnesses[best])
-        # 16. If there are no new individuals in the population, decrease L.
-        # NOTE: KEEL decreases L by 1; the paper decreases it by Linitial * 0.1
+        # 16. If there are no new individuals in the population, decrease L:
+        # by Linitial * 0.1 in the paper, by 1 in KEEL
         if not has_new:
-            L -= 1
+            L -= Linitial * 0.1 if variant == "paper" else 1
             # 17. If L < 0, restart the population and initialize L. The best
             # chromosome is kept and the remaining are generated at random
             if L < 0:

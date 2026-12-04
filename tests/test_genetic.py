@@ -118,7 +118,8 @@ def test_translate_partitions_uses_the_genes_of_each_variable():
     # the original partitions are not modified
     np.testing.assert_allclose(partitions[1][0].membership_parameters, triangles[0])
 
-def test_stage3_counts_evaluations_and_returns_best(monkeypatch):
+@pytest.mark.parametrize("variant", ["paper", "keel"])
+def test_stage3_counts_evaluations_and_returns_best(monkeypatch, variant):
     import src.ex_fuzzy_farchd.farchd_functions.stage3 as stage3_module
     from sklearn.datasets import load_iris
     from src.ex_fuzzy_farchd.common.fuzzy_partitions import uniform_triangular_fuzzy_variables
@@ -142,10 +143,15 @@ def test_stage3_counts_evaluations_and_returns_best(monkeypatch):
     monkeypatch.setattr(stage3_module, "chromosome_evaluation_exfuzzy", counting)
     np.random.seed(0)
     pop, evaluations = 10, 200
-    rule_base = stage3_module.stage3(candidates, X, y, partitions, {0: 0, 1: 1, 2: 2},
-                                     pop, evaluations, 30, 0.15)
+    rule_base = stage3_module.stage3(candidates, X, y, partitions, {0: 0, 1: 1, 2: 2}, pop, evaluations, 30, 0.15, variant)
 
     # stops once the evaluation budget is used (the last generation may exceed it)
     assert evaluations <= len(calls) < evaluations + 2 * pop
     accuracy = np.mean(np.asarray(rule_base.predict(X)) == y.to_numpy())
     assert accuracy > 0.9
+
+def test_stage3_rejects_unknown_variant():
+    from src.ex_fuzzy_farchd.farchd_functions.stage3 import stage3
+
+    with pytest.raises(ValueError):
+        stage3([], np.zeros((1, 1)), np.zeros(1), [], {}, 2, 2, 30, .15, variant="other")

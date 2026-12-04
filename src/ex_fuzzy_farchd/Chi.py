@@ -1,78 +1,23 @@
 """
-1. F1 Score
-2. Algorithm schema
-3. Bigger adaptative figure
-4. Updated CV
+Chi et al.'s fuzzy rule-based classifier with rule weights, as in KEEL Chi-RW.
+
+Z. Chi, H. Yan, T. Pham. Fuzzy Algorithms with Applications to Image Processing
+and Pattern Recognition. World Scientific, 1996.
+H. Ishibuchi, T. Yamamoto. Rule weight specification in fuzzy rule-based
+classification systems. IEEE Transactions on Fuzzy Systems 13(4), 2005.
 """
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.utils.validation import check_is_fitted
 
+from ex_fuzzy import fuzzy_sets as fs
+from ex_fuzzy import rules
+from ex_fuzzy import eval_rules as evr
+from ex_fuzzy import vis_rules
+from ex_fuzzy import utils
+from ex_fuzzy.evolutionary_fit import FitRuleBase
+
 from src.ex_fuzzy_farchd.common.fuzzy_partitions import uniform_triangular_fuzzy_variables
-
-try:
-    from ex_fuzzy import fuzzy_sets as fs
-    from ex_fuzzy import rules
-    from ex_fuzzy import eval_rules as evr
-    from ex_fuzzy import vis_rules
-    from ex_fuzzy import utils
-except ImportError:
-    import fuzzy_sets as fs
-    import rules
-    import eval_rules as evr
-    import vis_rules
-    import utils
-
-
-class FitRuleBase():
-    vl_names = [  # Linguistic variable names prenamed for some specific cases.
-        [],
-        [],
-        ['Low', 'High'],
-        ['Low', 'Medium', 'High'],
-        ['Low', 'Medium', 'High', 'Very High'],
-        ['Very Low', 'Low', 'Medium', 'High', 'Very High']
-    ]
-
-
-def create_partitions(X, n_partitions=3, partition_type="triangular-equal", fuzzy_type=fs.FUZZY_SETS.t1):
-    """
-    Create partitions for the given data
-    :param X: Data
-    :param partition_type: Type of partition: triangular(-equal), trapezoidal or gaussian
-    :param fuzzy_type: Type of fuzzy set
-    :return: List of partitions
-    """
-
-    points = lambda start,end,n : [start+i*(end-start)/(n-1) for i in range(n)]
-
-    if partition_type == "triangular-equal":  # triangular and equal
-        X = np.array([np.min(X, axis=0), np.max(X, axis=0)])
-        fuzzy_variables = []
-        for x1, x2 in X.T:
-            fuzzy_sets = []
-            critical_points = points(x1, x2, n_partitions)
-            fuzzy_sets.append(fs.FS("0",[critical_points[0], critical_points[0], critical_points[0], critical_points[1]],X.T[0]))
-            for i in range(1,n_partitions-1):
-                fuzzy_sets.append(fs.FS(str(i),[critical_points[i-1],critical_points[i], critical_points[i], critical_points[i+1]],X.T[i]))
-            fuzzy_sets.append(fs.FS(str(n_partitions-1),[critical_points[-2], critical_points[-1], critical_points[-1], critical_points[-1]],X.T[-1]))
-            fuzzy_variables.append(fs.fuzzyVariable("name", fuzzy_sets))
-        return fuzzy_variables
-    if partition_type == "triangular":
-        fuzzy_variables = utils.construct_partitions(X, fuzzy_type)
-        for fv in fuzzy_variables:
-            for fset in fv:
-                if fset.membership_parameters[0] == fset.membership_parameters[1] and fset.membership_parameters[1] != fset.membership_parameters[2]:
-                    fset.membership_parameters[2] = fset.membership_parameters[1]  # This special case is -\ and we convert to \
-                elif fset.membership_parameters[2] == fset.membership_parameters[3] and fset.membership_parameters[1] != fset.membership_parameters[2]:
-                    fset.membership_parameters[1] = fset.membership_parameters[2]  # This special case is /- and we convert to /
-                else: # /-\ => /\
-                    fset.membership_parameters[1] = fset.membership_parameters[2] = (fset.membership_parameters[1] + fset.membership_parameters[2])
-        return fuzzy_variables
-        # FIXME: Not defined anymore
-        # return utils._triangular_construct_partitions(X, fuzzy_type)
-    else:  # TODO: Gaussian. ..
-        return utils.construct_partitions(X, fuzzy_type)
 
 
 RULE_WEIGHTS = ("PCF_IV", "PCF_II", "CF", "none")
@@ -301,14 +246,7 @@ class ChiFuzzyRulesClassifier(ClassifierMixin, BaseEstimator):
         """Names the labels Low, Medium, High... when there are between 2 and 5."""
         for fv in partitions:
             fuzzy_sets = fv.linguistic_variables
+            # Same names that ex-fuzzy gives (Low, Medium, High... for 2 to 5 labels)
             if 2 <= len(fuzzy_sets) < len(FitRuleBase.vl_names):
                 for fuzzy_set, name in zip(fuzzy_sets, FitRuleBase.vl_names[len(fuzzy_sets)]):
                     fuzzy_set.name = name
-
-
-def print_linguistic_variables(lvs):
-    for lv_i in lvs:
-        lingustic_variables = lv_i.get_linguistic_variables()
-        print(f"lingustic variable: {lv_i.name}")
-        for lv in lingustic_variables:
-            print(lv)

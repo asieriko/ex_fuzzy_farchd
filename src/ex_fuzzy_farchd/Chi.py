@@ -72,83 +72,123 @@ def create_partitions(X, n_partitions=3, partition_type="triangular-equal", fuzz
         return utils.construct_partitions(X, fuzzy_type)
 
 
-def create_rule_base(partitions, rules_by_keys, consequent_names) -> rules.MasterRuleBase:
-    # NOTE: I add consequent names becasue it can happen that in some cases
-    # There is a consequent missing and so the new rule base is created wrongly
+RULE_WEIGHTS = ("PCF_IV", "PCF_II", "CF", "none")
+
+
+def rule_weight_values(class_sums: np.ndarray, rule_weight: str = "PCF_IV") -> np.ndarray:
+    """
+    Weight that a rule would have for each possible class, as in KEEL Chi-RW.
+
+    :param class_sums: sum of the compatibility degree of the rule antecedent with the
+        training patterns of each class, shape (n_classes,).
+    :param rule_weight: "PCF_IV" (penalized certainty factor IV, KEEL default),
+        "PCF_II" (average penalized certainty factor), "CF" (certainty factor) or "none".
+    :return: array (n_classes,) with the weight of the rule for each consequent class.
+     """
+    total = class_sums.sum()
+    n_classes = len(class_sums)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if rule_weight == "CF":
+            weights = class_sums / total
+        elif rule_weight == "PCF_IV":
+            weights = (class_sums - (total - class_sums)) / total
+        elif rule_weight == "PCF_II":
+            weights = (class_sums - (total - class_sums) / (n_classes - 1.0)) / total
+        elif rule_weight == "none":
+            weights = np.ones(n_classes)
+        else:
+            raise ValueError(f"Unknown rule_weight {rule_weight!r}; use one of {RULE_WEIGHTS}.")
+    return np.nan_to_num(weights, nan=0.0)
+
+
+def chi_rules(memberships: np.ndarray, y_idx: np.ndarray, n_classes: int,
+              rule_weight: str = "PCF_IV"):
+    """
+    Chi et al.'s rule generation with rule weights, as in KEEL Chi-RW.
+
+    Each pattern generates the rule whose antecedent takes, for each variable, the label
+    with the highest membership and whose consequent is the class of the pattern. Rules
+    with the same antecedent and different consequent are resolved by keeping the one
+    with the highest weight (the first class found on ties), and rules whose weight is
+    not positive are discarded. The compatibility degree uses the product t-norm.
+
+    :param memberships: array (n_variables, n_labels, n_samples) with the membership of
+        each pattern to each label of each variable.
+    :param y_idx: class index (0..n_classes-1) of each pattern.
+    :param n_classes: number of classes.
+    :param rule_weight: see rule_weight_values.
+    :return: (antecedents, consequents, weights): arrays (n_rules, n_variables),
+        (n_rules,) and (n_rules,).
+    """
+    n_variables = memberships.shape[0]
+    best_labels = np.argmax(memberships, axis=1).T  # (n_samples, n_variables)
+    combos, first_seen, inverse = np.unique(best_labels, axis=0, return_index=True,
+                                            return_inverse=True)
+    inverse = np.ravel(inverse)
+    antecedents, consequents, weights = [], [], []
+    for k in np.argsort(first_seen):  # same order as the patterns, like KEEL
+        combo = combos[k]
+        compatibility = np.prod(memberships[np.arange(n_variables), combo, :], axis=0)
+        class_sums = np.bincount(y_idx, weights=compatibility, minlength=n_classes)
+        class_weights = rule_weight_values(class_sums, rule_weight)
+        generating = np.where(inverse == k)[0]
+        # classes of the patterns that generate this antecedent, in order of appearance
+        _, order = np.unique(y_idx[generating], return_index=True)
+        candidate_classes = y_idx[generating][np.sort(order)]
+        best_class = candidate_classes[np.argmax(class_weights[candidate_classes])]
+        if class_weights[best_class] > 0:
+            antecedents.append(combo)
+            consequents.append(best_class)
+            weights.append(class_weights[best_class])
+    return (np.array(antecedents, dtype=int).reshape(-1, n_variables),
+            np.array(consequents, dtype=int), np.array(weights, dtype=float))
+
+
+def create_rule_base(partitions, antecedents, consequents, weights,
+                     consequent_names) -> rules.MasterRuleBase:
+    """
+    Builds an ex-fuzzy MasterRuleBase (one rule base per class) whose inference uses
+    the rule weights (ds_mode=2): winning rule with compatibility x weight.
+    """
     rule_bases = []
-    for key in consequent_names:
+    for class_idx in range(len(consequent_names)):
         rule_lst = []
-        if key in rules_by_keys:
-            for rule_i in rules_by_keys[key]:
-                # FIXME where to store the original rules with indices
-                R = rules.RuleSimple(rule_i["var_idx"], key)
-                # R.score = rule_i["score"]  # IF we add score. then it does not get update on the client
-                rule_lst.append(R)
-        RB = rules.RuleBaseT1(antecedents=partitions, rules=rule_lst)  # , consequent=key
-        RB.consequent = key
-        rule_bases.append(RB)
-    master_rule_base = rules.MasterRuleBase(rule_bases, consequent_names)
-    return master_rule_base
+        for antecedent, weight in zip(antecedents[consequents == class_idx],
+                                      weights[consequents == class_idx]):
+            rule = rules.RuleSimple(list(antecedent), class_idx)
+            rule.weight = weight
+            rule_lst.append(rule)
+        rule_base = rules.RuleBaseT1(antecedents=partitions, rules=rule_lst)
+        rule_base.consequent = class_idx
+        rule_bases.append(rule_base)
+    return rules.MasterRuleBase(rule_bases, consequent_names, ds_mode=2)
 
 
-def delete_conflicting_rules(rules: np.array, rules_count: np.array = None,
-                             keep_threshold: float = np.inf) -> np.array:
+def rule_base_from_data(X: np.ndarray, y_idx, fz_type_studied, consequent_names: list,
+                        precomputed_partitions: list[fs.fuzzyVariable] = None,
+                        rule_weight: str = "PCF_IV"):
     """
-    Delete conflicting rules from the rule base, those with the same antecedents but different consequents
-    :param rules: Rule base
-    :param rules_count: Count of each rule
-    :param keep_threshold: Threshold to keep a conflicting rule. i.e. how many times one rule should appear more than the other to keep it
-    :return: Rule base without conflicting rules
+    Learns a Chi rule base from data.
+
+    :param X: data, shape (n_samples, n_features).
+    :param y_idx: class index (0..n_classes-1) of each sample.
+    :param fz_type_studied: fuzzy set type, used only if the partitions are not given.
+    :param consequent_names: names of the classes, in index order.
+    :param precomputed_partitions: ex-fuzzy fuzzy variables. Only type-1 is supported.
+    :param rule_weight: see rule_weight_values.
+    :return: MasterRuleBase.
     """
-    rules_base = rules.copy()
-    n_rules = rules_base.shape[0]
-    dups = []
-    for i in range(n_rules):
-        for j in range(i + 1, n_rules):
-            if np.array_equal(rules_base[i, :-1], rules_base[j, :-1]) and rules_base[i, -1] != rules_base[j, -1]:
-                if rules_count is not None:
-                    if rules_count[i] > rules_count[j] and rules_count[i] / rules_count[j] > keep_threshold:
-                        dups.append(j)
-                    elif rules_count[j] > rules_count[i] and rules_count[j] / rules_count[i] > keep_threshold:
-                        dups.append(i)
-                    else:
-                        dups.append(i)
-                        dups.append(j)
-                else:
-                    dups.append(j)
-                    dups.append(i)
-    rules_base = np.delete(rules_base, dups, axis=0)
-    return rules_base
-
-
-def rule_base_from_data(X: np.ndarray, y, fz_type_studied, consequent_names: list,
-                        precomputed_partitions: list[fs.fuzzyVariable] = None):
     if precomputed_partitions is None:
         precomputed_partitions = utils.construct_partitions(X, fz_type_studied)
-    memberships = rules.compute_antecedents_memberships(precomputed_partitions, X)
-    # FIXME: categorical variables may have a different number of fuzzy sets
-    antecedents = np.argmax(np.array(memberships), axis=1).T
-    antecedents_consequents = np.column_stack([antecedents, y])
-    rules_base, rules_count = np.unique(antecedents_consequents, axis=0, return_counts=True)
-    # TODO: Deal with conflicting rules (i.e. same antecedents different consequent)
-
-    rules_base = delete_conflicting_rules(rules_base)
-    # rules_base = delete_conflicting_rules(rules_base, rules_count, keep_threshold=10.0)
-
-    rules_by_keys = {}
-    consequents = np.unique(rules_base[:, -1])
-    for consequent in consequents:
-        con_idx = np.where(rules_base[:, -1] == consequent)
-        rulesonekey = []
-        for rule in rules_base[con_idx]:
-            rdic = {"var_idx": rule[:-1], "consequent": rule[-1], "score": 1}
-            rulesonekey.append(rdic)
-        rules_by_keys[consequent] = rulesonekey
-
-    master_rule_base = create_rule_base(precomputed_partitions, rules_by_keys, consequents)
-    for rule_base in master_rule_base:
-        for rule in rule_base:
-            rule.score = 1
+    if precomputed_partitions[0].fuzzy_type() != fs.FUZZY_SETS.t1:
+        raise NotImplementedError("Chi is only implemented for type-1 fuzzy sets.")
+    memberships = np.array(rules.compute_antecedents_memberships(precomputed_partitions, np.asarray(X)))
+    y_idx = np.asarray(y_idx, dtype=int)
+    antecedents, consequents, weights = chi_rules(memberships, y_idx, len(consequent_names), rule_weight)
+    master_rule_base = create_rule_base(precomputed_partitions, antecedents, consequents, weights,
+                                        consequent_names)
+    # Samples that fire no rule are assigned the most frequent class
+    master_rule_base.class_priors = np.bincount(y_idx, minlength=len(consequent_names)) / len(y_idx)
     return master_rule_base
 
 
@@ -163,7 +203,7 @@ class ChiFuzzyRulesClassifier(ClassifierMixin):
                  linguistic_variables: list[fs.fuzzyVariable] = None,
                  domain: list[float] = None, n_class: int = None,
                  precomputed_rules: rules.MasterRuleBase = None, runner: int = 1, ds_mode: int = 0,
-                 fuzzy_modifiers: bool = False, allow_unknown: bool = False) -> None:
+                 fuzzy_modifiers: bool = False, allow_unknown: bool = False,rule_weight: str = "PCF_IV") -> None:
         '''
         Inits the optimizer with the corresponding parameters.
 
@@ -181,6 +221,7 @@ class ChiFuzzyRulesClassifier(ClassifierMixin):
         :param ds_mode: mode for the dominance score. 0: normal dominance score, 1: rules without weights, 2: weights optimized for each rule based on the data.
         :param fuzzy_modifiers: if True, the classifier will use the modifiers in the optimization process.
         :param allow_unknown: if True, the classifier will allow the unknown class in the classification process. (Which would be a -1 value)
+        :param rule_weight: rule weight, as in KEEL Chi-RW: "PCF_IV" (default), "PCF_II", "CF" or "none".
         '''
 
         if precomputed_rules is not None:
@@ -207,6 +248,7 @@ class ChiFuzzyRulesClassifier(ClassifierMixin):
         self.ds_mode = ds_mode
         self.fuzzy_modifiers = fuzzy_modifiers
         self.allow_unknown = allow_unknown
+        self.rule_weight = rule_weight
 
         if linguistic_variables is not None:
             # If the linguistic variables are precomputed then we act accordingly
@@ -254,8 +296,7 @@ class ChiFuzzyRulesClassifier(ClassifierMixin):
         if self.nclasses_ is None:
             self.nclasses_ = len(self.classes_names)
 
-        if isinstance(y[0], str):
-            y = np.array([self.classes_names.index(str(aux)) for aux in y])
+        y = np.array([self.classes_names.index(aux) for aux in np.asarray(y)])
 
         if candidate_rules is None:
             if initial_rules is not None:
@@ -296,7 +337,7 @@ class ChiFuzzyRulesClassifier(ClassifierMixin):
         precomputed_partitions = None  # For now
         consequent_names = self.classes_names
         self.rule_base = rule_base_from_data(X, y, self.fuzzy_type,
-                                             consequent_names, self.lvs)
+                                             consequent_names, self.lvs, self.rule_weight)
 
         self.performance = 1  # TODO: Compute performance of the training set # 1 - fitness_last_gen[best_solution]
 

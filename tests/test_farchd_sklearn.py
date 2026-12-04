@@ -74,3 +74,14 @@ def test_works_in_pipeline_and_cross_validation():
 
     assert scores.shape == (3,)
     assert np.all(scores > 0.6)
+
+
+def test_verbose(capsys):
+    X, y = _iris_with_text_labels()
+
+    FARCHD(**FAST).fit(X, y)
+    assert capsys.readouterr().out == ""
+
+    FARCHD(**FAST, verbose=True).fit(X, y)
+    out = capsys.readouterr().out
+    assert "Stage 1" in out and "Stage 3" in out

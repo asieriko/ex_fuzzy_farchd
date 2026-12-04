@@ -42,7 +42,7 @@ classes_dict = {c: i for i,c  in enumerate(np.unique(y))}
 print("Train")
 farchd = FARCHD(partitions=fuzzy_variables, classes_dict=classes_dict,
                 n_labels=5, max_depth=3, min_support=0.05, maxconf=0.8,
-                kt=2, pop=50, evaluations=15, BITSGENE=30, delta=0.2)
+                kt=2, pop=50, evaluations=15, BITSGENE=30, delta=0.2, verbose=True)
 farchd.fit(X, y)
 rules = farchd.rules_
 

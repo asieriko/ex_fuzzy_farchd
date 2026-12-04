@@ -42,7 +42,7 @@ class FARCHD(ClassifierMixin, BaseEstimator):
     def __init__(self, partitions: list=None, classes_dict: dict=None,
                  n_labels: int=5, max_depth: int=3, min_support: float=0.05,
                  maxconf: float=0.8, kt: int=2, pop: int=50,
-                 evaluations: int=15, BITSGENE: int=30, delta: float=0.2):
+                 evaluations: int=15, BITSGENE: int=30, delta: float=0.2, verbose: bool=False):
 
         # Algorithm parameters
         self.n_labels = n_labels
@@ -54,6 +54,7 @@ class FARCHD(ClassifierMixin, BaseEstimator):
         self.evaluations = evaluations
         self.BITSGENE = BITSGENE
         self.delta = delta
+        self.verbose = verbose
 
         self.partitions = partitions
         self.classes_dict = classes_dict
@@ -87,16 +88,17 @@ class FARCHD(ClassifierMixin, BaseEstimator):
         else:
             self.classes_dict_ = self.classes_dict
 
-        print("Stage 1:", end=" ")
         items = stage1(x, y, self.partitions_, self.min_support, self.maxconf, self.max_depth)
-        print(len(items), "rules")
-        print("Stage 2:", end=" ")
+        self._log(f"Stage 1: {len(items)} rules")
         items = stage2(items, x, y, self.partitions_, self.kt)
-        print(len(items), "rules")
-        print("Stage 3:")
+        self._log(f"Stage 2: {len(items)} rules")
         self.rules_ = stage3(items, x, y, self.partitions_, self.classes_dict_, self.pop, self.evaluations, self.BITSGENE, self.delta)
-        print(sum([len(x) for x in self.rules_]), "rules")
+        self._log(f"Stage 3: {sum(len(rule_base) for rule_base in self.rules_)} rules")
         return self
+    
+    def _log(self, message):
+        if self.verbose:
+            print(message)
 
     def predict(self, x):
         """

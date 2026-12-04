@@ -183,21 +183,23 @@ def test_fitness_paper_and_keel():
     keel_no_penalty = chromosome_evaluation_exfuzzy(both, rules, partitions, classes, x, y, delta, "keel",
                                                     rule_penalty=False)
 
-    # paper: the uncovered pattern may still be a hit through ex-fuzzy's default class
-    hits = paper + delta * 2 / 1
-    assert np.isclose(hits, 2 / 3) or np.isclose(hits, 1.0)
+    # paper: 2 hits out of 3 (the uncovered pattern gets class "a"), one uncovered patternh ex-fuzzy's default class
+    np.testing.assert_allclose(paper, 2 / 3 - delta * 2 / 1 - 1)
+
     # keel: 2 covered hits out of 3, one uncovered pattern
     np.testing.assert_allclose(keel, 100 * 2 / 3 - delta * 2 / 1 - 5 * 1)
     np.testing.assert_allclose(keel_no_penalty, 100 * 2 / 3 - 5 * 1)
 
 
-def test_fitness_keel_penalizes_classes_without_rules():
+def test_fitness_penalizes_classes_without_rules():
     from src.ex_fuzzy_farchd.farchd_functions.stage3 import chromosome_evaluation_exfuzzy
 
     rules, partitions, x, y, classes = _fitness_case()
     only_a = [np.array([1, 0]), np.array([0.5])]
 
     keel = chromosome_evaluation_exfuzzy(only_a, rules, partitions, classes, x, y, 0.15, "keel")
+    paper = chromosome_evaluation_exfuzzy(only_a, rules, partitions, classes, x, y, 0.15, "paper")
 
     # 1 covered hit; patterns 2 and 3 uncovered; class "b" has no rules
     np.testing.assert_allclose(keel, 100 * 1 / 3 - 0.15 * 2 / 2 - 5 * 2 - 5 * 1)
+    np.testing.assert_allclose(paper, 1 / 3 - 0.15 * 2 / 2 - 2 - 1)

@@ -106,7 +106,9 @@ def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, clas
     """
     Fitness of a chromosome.
 
-    paper: Fitness = #Hits / N - delta * NR_initial / (NR_initial - NR + 1)
+    paper (eq. 11): Fitness = #Hits / N - delta * NR_initial / (NR_initial - NR + 1),
+        "penalized with the number of classes without selected rules and the number of
+        uncovered patterns" (subtracted with weight 1; the paper gives no weight).
     keel (Individual.evaluate): Fitness = 100 * #Hits / N - w1 / (NR_initial - NR + 1)
         - 5 * #uncovered patterns - 5 * #classes without rules, with w1 = delta * NR_initial
         (w1 = 0 after the first restart: rule_penalty=False). Uncovered patterns are not hits.
@@ -116,17 +118,15 @@ def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, clas
     NR = int(sum(chromosome[0]))  # number of selected rules
     y_idx = np.asarray(y.map(classes_dict))
     if NR == 0:
+        n_classes = len(np.unique(y_idx))
         if variant == "paper":
-            return 0
+            return  -delta * NRinitial / (NRinitial + 1.0) - N - n_classes
         w1 = delta * NRinitial if rule_penalty else 0.0
-        return -w1 / (NRinitial + 1.0) - 5.0 * N - 5.0 * len(np.unique(y_idx))
+        return -w1 / (NRinitial + 1.0) - 5.0 * N - 5.0 * n_classes
     new_rule_base = rule_base_from_chromosome(master_rule_base, chromosome, classes_dict, partitions)
 
     y_out = np.asarray(new_rule_base.predict(x))
     hits = y_out == y_idx
-
-    if variant == "paper":
-        return np.sum(hits) / N - delta * NRinitial / (NRinitial - NR + 1.0)
 
     firing = np.asarray(new_rule_base.compute_firing_strengths(np.asarray(x)))
     covered = np.any(firing.reshape(N, -1) > 0, axis=1)
@@ -134,6 +134,10 @@ def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, clas
     selected_classes = {classes_dict[rule.class_j]
                         for rule, active in zip(master_rule_base, chromosome[0]) if active}
     n_classes_uncovered = len(set(np.unique(y_idx)) - selected_classes)
+    if variant == "paper":
+        return (np.sum(hits) / N - delta * NRinitial / (NRinitial - NR + 1.0)
+                - n_classes_uncovered - n_uncovered)
+
     w1 = delta * NRinitial if rule_penalty else 0.0
     accuracy = 100.0 * np.sum(hits & covered) / N
     return accuracy - w1 / (NRinitial - NR + 1.0) - 5.0 * n_uncovered - 5.0 * n_classes_uncovered

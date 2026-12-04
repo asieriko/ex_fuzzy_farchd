@@ -11,29 +11,60 @@ import ex_fuzzy.fuzzy_sets as fs
 from src.ex_fuzzy_farchd.farchd_functions.Item import items_to_master_rule_base
 
 
-def translate_ex_fuzzy_partitions(partitions: list, tunning_value_list: list[list[float]]):
+def lateral_displacements(centers, genes):
+    """
+    Lateral tuning of one variable as in KEEL FARC-HD (2-tuple representation).
+
+    Each label j has a gene g_j in [0, 1]; 0.5 means no change. The label is moved by
+    (g_j - 0.5) times the distance between its center and the center of the neighbour
+    label it moves towards (the right one for the first label, the left one for the last
+    label). So each label can move at most half the way to its neighbour.
+
+    :param centers: centers (peaks) of the labels of the variable, in increasing order.
+    :param genes: tuning genes of the labels, in [0, 1].
+    :return: array with the displacement of each label.
+    """
+    centers = np.asarray(centers, dtype=float)
+    shift = np.asarray(genes, dtype=float) - 0.5
+    gaps = np.diff(centers)
+    if len(centers) == 1:
+        return np.zeros(1)
+    left_gap = np.concatenate([[gaps[0]], gaps])     # first label: uses the right gap
+    right_gap = np.concatenate([gaps, [gaps[-1]]])   # last label: uses the left gap
+    gap = np.where(shift < 0, left_gap, right_gap)
+    gap[0], gap[-1] = gaps[0], gaps[-1]
+    return shift * gap
+
+
+def translate_ex_fuzzy_partitions(partitions: list, tunning_value_list: list[float]):
+    """
+    Returns a copy of the partitions with the lateral tuning applied.
+
+    :param partitions: ex-fuzzy fuzzy variables.
+    :param tunning_value_list: one gene in [0, 1] per label of each non-categorical
+        variable, in order (see lateral_displacements).
+    """
     partitionscopy = deepcopy(partitions)
     ix = 0
     for fuzzy_variable in partitionscopy:
         if type(fuzzy_variable[0]) == fs.categoricalFS or type(fuzzy_variable[0]) == fs.categoricalIVFS:
             continue
-        domain = fuzzy_variable.domain()
-        domain_min, domain_max = domain[0], domain[1]
 
         nfs = len(fuzzy_variable.linguistic_variables)
-        for linguisticc_variable, tuning_value_term in zip(fuzzy_variable.linguistic_variables, tunning_value_list[ix:ix+nfs]):  # var is fuzzySet # FIXME:Categorical!!
+        genes = tunning_value_list[ix:ix + nfs]
+        ix += nfs
+        if fuzzy_variable[0].type() == fs.FUZZY_SETS.t1:
+            centers = [fset.membership_parameters[1] for fset in fuzzy_variable.linguistic_variables]
+        else:
+            centers = [fset.secondMF_upper[1] for fset in fuzzy_variable.linguistic_variables]
+        displacements = lateral_displacements(centers, genes)
+        for fuzzy_set, displacement in zip(fuzzy_variable.linguistic_variables, displacements):
             # FIXME: Deal with IVFS
-            if fuzzy_variable[0].type() == fs.FUZZY_SETS.t1:
-                current_params = np.array(linguisticc_variable.membership_parameters)
-                new_params = np.clip(current_params + tuning_value_term, domain_min, domain_max)
-                linguisticc_variable.membership_parameters = new_params.tolist()
-            elif fuzzy_variable[0].type() == fs.FUZZY_SETS.t2:
-                current_lower = linguisticc_variable.secondMF_lower
-                current_upper = linguisticc_variable.secondMF_upper
-                new_lower = np.clip(current_lower + tuning_value_term, domain_min, domain_max)
-                new_upper = np.clip(current_upper + tuning_value_term, domain_min, domain_max)
-                linguisticc_variable.secondMF_lower = new_lower.tolist()
-                linguisticc_variable.secondMF_upper = new_upper.tolist()
+            if fuzzy_set.type() == fs.FUZZY_SETS.t1:
+                fuzzy_set.membership_parameters = (np.array(fuzzy_set.membership_parameters) + displacement).tolist()
+            elif fuzzy_set.type() == fs.FUZZY_SETS.t2:
+                fuzzy_set.secondMF_lower = (np.array(fuzzy_set.secondMF_lower) + displacement).tolist()
+                fuzzy_set.secondMF_upper = (np.array(fuzzy_set.secondMF_upper) + displacement).tolist()
 
     return partitionscopy
 
@@ -90,8 +121,9 @@ def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, clas
 
 def gray_distance(chromosome1, chromosome2, BITSGENE):
     c1, c2 = chromosome1[0], chromosome2[0]
-    c1i = np.array(list(map(real_to_gray, chromosome1[1])))
-    c2i = np.array(list(map(real_to_gray, chromosome2[1])))
+    # Tuning genes are in [0, 1]; real_to_gray expects [-0.5, 0.5]
+    c1i = np.array([real_to_gray(gene - 0.5) for gene in chromosome1[1]])
+    c2i = np.array([real_to_gray(gene - 0.5) for gene in chromosome2[1]])
     return np.sum(c1 != c2) + np.sum(c1i != c2i)
 
 
@@ -124,13 +156,13 @@ def crossover(parent1, parent2, alpha=1):
 
 def start_population(rules, partitions, x, y, classes_dict, pop, delta):
     CS = np.ones(len(rules))
-    CT = np.zeros(sum([len(partition.linguistic_variables) for partition in partitions if type(partition[0]) != fs.categoricalFS]))
+    CT = np.full(sum([len(partition.linguistic_variables) for partition in partitions if type(partition[0]) != fs.categoricalFS]), 0.5)
     population = [[CS, CT]]
     fitnesses = [chromosome_evaluation_exfuzzy(population[-1], rules,
                                        partitions, classes_dict,x, y, delta)]
     for _ in range(pop-1):
         CSi = np.random.randint(2, size=len(rules))
-        CTi = np.random.uniform(low=-0.5, high=0.5, size=len(CT))
+        CTi = np.random.uniform(low=0.0, high=1.0, size=len(CT))
         population.append([CSi, CTi])
         fitnesses.append(chromosome_evaluation_exfuzzy(population[-1], rules,
                                                partitions, classes_dict,x, y, delta))

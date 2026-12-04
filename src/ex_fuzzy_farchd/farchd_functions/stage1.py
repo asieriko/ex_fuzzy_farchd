@@ -79,26 +79,6 @@ def generateL1(x, y, class_j, partitions: list, min_support_cj: float, maxconf: 
     return L1, Rules
 
 
-def apriori_gen_old(L, maxconf):
-    Li = []
-    for i in range(len(L)-1):
-        itemi = L[i].values
-        if L[i].confidence > maxconf:
-            continue
-        for j in range(1, len(L)):
-            itemj = L[j].values
-            # TODO: Check maxconf¿?
-            compatible = True
-            for a, b in zip(itemi[:-1], itemj[:-1]):
-                if a != b:
-                    compatible = False
-            # FIXME: Check if subsets exists in previous level before add
-            if compatible and itemi[-1][0] < itemj[-1][0]:
-                new_item = Item(itemi+[itemj[-1]], class_j=L[i].class_j)
-                Li.append(new_item)
-    return Li
-
-
 def apriori_gen(L, maxconf):
     Li = []
     pairs = combinations(L, 2)
@@ -108,17 +88,6 @@ def apriori_gen(L, maxconf):
                 itemi.compatible(itemj):
             new_item = itemi + itemj
             Li.append(new_item)
-    return Li
-
-
-def generateLi(Lclass_i, x, y, class_i, partitions, min_support_cj, maxconf=0.85):
-    # FIXME:Not used
-    # 3. Create a new level in the tree
-    Li = apriori_gen(Lclass_i[-1], maxconf)
-    # 4. Prune nodes
-    Li = prune(Li, x, y, class_i, partitions, min_support_cj, maxconf=0.85)
-
-    # 6. Generate the rules with class c_i on the right-hand side
     return Li
 
 

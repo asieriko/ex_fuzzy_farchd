@@ -223,25 +223,38 @@ def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BI
         # pair is crossed if the Hamming distance between the parent Gray
         # codings divided by 2 is more than L
         order = np.random.permutation(len(population))
-        offspring = []
+        offspring, offspring_fitnesses = [], []
         for i in range(0, len(order) - 1, 2):
             dad, mom = population[order[i]], population[order[i + 1]]
             if gray_distance(dad, mom, BITSGENE) / 2 > L:
-                offspring.extend(crossover(dad, mom))
-        # 3) Evaluate the new individuals
-        offspring_fitnesses = [evaluate(child) for child in offspring]
-        n_evals += len(offspring)
+                children = crossover(dad, mom)
+                if variant == "paper":
+                    # The paper combines the two CS parts (HUX) with the two CT
+                    # parts (PCBLX) into four offspring and keeps the best two
+                    (cs1, ct1), (cs2, ct2) = children
+                    children = [[cs1, ct1], [cs1, ct2.copy()], [cs2, ct1.copy()], [cs2, ct2]]
+                # 3) Evaluate the new individuals
+                children_fitnesses = [evaluate(child) for child in children]
+                n_evals += len(children)
+                if variant == "paper":
+                    best_two = np.argsort(children_fitnesses, kind="stable")[::-1][:2]
+                    children = [children[j] for j in best_two]
+                    children_fitnesses = [children_fitnesses[j] for j in best_two]
+                offspring.extend(children)
+                offspring_fitnesses.extend(children_fitnesses)
         # 4) Join the parents with their offspring, and select the best P
         # individuals (parents first on ties, as KEEL's stable sort)
         joined = population + offspring
         joined_fitnesses = np.array(fitnesses + offspring_fitnesses)
         best = np.argsort(-joined_fitnesses, kind="stable")[:pop]
         has_new = bool(np.any(best >= len(population)))
+        best_changed = bool(best[0] >= len(population))
         population = [joined[i] for i in best]
         fitnesses = list(joined_fitnesses[best])
-        # 16. If there are no new individuals in the population, decrease L:
-        # by Linitial * 0.1 in the paper, by 1 in KEEL
-        if not has_new:
+        # 16. Paper: if the best chromosome does not change or there are no new
+        # individuals in the population, L = L - Linitial * 0.1.
+        # KEEL: if there are no new individuals, L = L - 1.
+        if (variant == "paper" and not best_changed) or (variant == "keel" and not has_new):
             L -= Linitial * 0.1 if variant == "paper" else 1
             # 17. If L < 0, restart the population and initialize L. The best
             # chromosome is kept and the remaining are generated at random
@@ -252,7 +265,7 @@ def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BI
                     best_fitness = evaluate(best_chromosome)
                 population, fitnesses = start_population(rules, partitions,
                                                          x, y, classes_dict, pop, delta,
-+                                                         variant, rule_penalty)
+                                                         variant, rule_penalty)
                 population[0], fitnesses[0] = best_chromosome, best_fitness
                 n_evals += pop
                 L = Linitial

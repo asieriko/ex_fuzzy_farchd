@@ -145,8 +145,9 @@ def test_stage3_counts_evaluations_and_returns_best(monkeypatch, variant):
     pop, evaluations = 10, 200
     rule_base = stage3_module.stage3(candidates, X, y, partitions, {0: 0, 1: 1, 2: 2}, pop, evaluations, 30, 0.15, variant)
 
-    # stops once the evaluation budget is used (the last generation may exceed it)
-    assert evaluations <= len(calls) < evaluations + 2 * pop
+    # stops once the evaluation budget is used. The last generation may exceed it:ion may exceed it)
+    # up to 4 evaluations per pair in the paper variant, plus a restart
+    assert evaluations <= len(calls) < evaluations + 3 * pop    
     accuracy = np.mean(np.asarray(rule_base.predict(X)) == y.to_numpy())
     assert accuracy > 0.9
 

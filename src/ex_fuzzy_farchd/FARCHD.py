@@ -42,7 +42,7 @@ class FARCHD(ClassifierMixin, BaseEstimator):
     def __init__(self, partitions: list=None, classes_dict: dict=None,
                  n_labels: int=5, max_depth: int=3, min_support: float=0.05,
                  maxconf: float=0.8, kt: int=2, pop: int=50,
-                 evaluations: int=15, BITSGENE: int=30, delta: float=0.2, verbose: bool=False):
+                 evaluations: int=15000, BITSGENE: int=30, delta: float=0.2, verbose: bool=False):
 
         # Algorithm parameters
         self.n_labels = n_labels

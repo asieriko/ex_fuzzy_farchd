@@ -112,3 +112,35 @@ def test_translate_partitions_uses_the_genes_of_each_variable():
     np.testing.assert_allclose(params1, [[1, 1, 1, 3], [0, 2, 2, 6], [2, 6, 6, 6]])
     # the original partitions are not modified
     np.testing.assert_allclose(partitions[1][0].membership_parameters, triangles[0])
+
+def test_stage3_counts_evaluations_and_returns_best(monkeypatch):
+    import src.ex_fuzzy_farchd.farchd_functions.stage3 as stage3_module
+    from sklearn.datasets import load_iris
+    from src.ex_fuzzy_farchd.common.fuzzy_partitions import uniform_triangular_fuzzy_variables
+    from src.ex_fuzzy_farchd.farchd_functions.stage1 import stage1
+    from src.ex_fuzzy_farchd.farchd_functions.stage2 import stage2
+
+    X, y = load_iris(return_X_y=True)
+    partitions = uniform_triangular_fuzzy_variables(X, n_labels=3)
+    candidates = stage2(stage1(X, y, partitions, 0.05, 0.8, 3), X, y, partitions, 2)
+    import pandas as pd
+    y = pd.Series(y)
+
+    calls = []
+    original = stage3_module.chromosome_evaluation_exfuzzy
+
+    def counting(*args, **kwargs):
+        fitness = original(*args, **kwargs)
+        calls.append(fitness)
+        return fitness
+
+    monkeypatch.setattr(stage3_module, "chromosome_evaluation_exfuzzy", counting)
+    np.random.seed(0)
+    pop, evaluations = 10, 200
+    rule_base = stage3_module.stage3(candidates, X, y, partitions, {0: 0, 1: 1, 2: 2},
+                                     pop, evaluations, 30, 0.15)
+
+    # stops once the evaluation budget is used (the last generation may exceed it)
+    assert evaluations <= len(calls) < evaluations + 2 * pop
+    accuracy = np.mean(np.asarray(rule_base.predict(X)) == y.to_numpy())
+    assert accuracy > 0.9

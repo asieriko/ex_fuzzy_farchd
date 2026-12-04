@@ -171,75 +171,61 @@ def start_population(rules, partitions, x, y, classes_dict, pop, delta):
 
 # Stage 3. Rule Selection and Lateral Tuning
 def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BITSGENE: int, delta: float):
-    # 12. Genereate the initial population with P chromosomes
+    """
+    CHC genetic algorithm for rule selection and lateral tuning, as in KEEL FARC-HD
+    (Population.Generation).
+
+    :param evaluations: maximum number of chromosome evaluations (KEEL default 15000).
+    :return: the rule base of the best chromosome.
+    """
+    def evaluate(chromosome):
+        return chromosome_evaluation_exfuzzy(chromosome, rules, partitions, classes_dict, x, y, delta)
+ 
+    # 12. Generate the initial population with P chromosomes
     # 13. Evaluate the population
-    # # 14. Initialize the threshold value taking into account Gray codings,
-    # # i.e., L=Linitial
-    # Linitial =  max_dist/4
-    # L = Linitial
 
     population, fitnesses = start_population(rules, partitions,
                                              x, y, classes_dict, pop, delta)
-
+    n_evals = pop
+    # 14. Initialize the threshold value taking into account Gray codings
     lenCT = len(population[0][1])
-    Linitial = len(rules[0].variables+lenCT*BITSGENE)/4
+    Linitial = (lenCT * BITSGENE + len(rules)) / 4
     L = Linitial
-    n_eval = 1
     # 15. Generate the next population as following.
-    while n_eval < evaluations:  # FIXME: names
-        # 1) Shuffle the populations
-        p = np.random.permutation(len(population)-1)
-        population = np.array(population, dtype=object)[p]
-        fitnesses = np.array(fitnesses)[p]
-        best_fitness_idx = np.argmax(fitnesses)
-        best_fitness = fitnesses[best_fitness_idx]
-        best_chromosome = population[best_fitness_idx]
-        # 2)Select the parents two by two. Each pair is crossed if the hamming
-        # distance between the parent Gray codings divided by 2 is more than L
+    while n_evals < evaluations:
+        # 1) Shuffle the population and 2) select the parents two by two. Each
+        # pair is crossed if the Hamming distance between the parent Gray
+        # codings divided by 2 is more than L
+        order = np.random.permutation(len(population))
         offspring = []
-        offspring_eval = []
-        for i in range(0, len(population)//2, 2):
-            dist = gray_distance(population[i], population[i+1], BITSGENE)
-            if dist/2 > L:
-                offspring1, offspring2 = crossover(population[i],
-                                                   population[i+1])
-                child1_eval = chromosome_evaluation_exfuzzy(offspring1, rules,
-                                                    partitions, classes_dict, x, y, delta)
-                child2_eval = chromosome_evaluation_exfuzzy(offspring2, rules,
-                                                    partitions, classes_dict,x, y, delta)
-                offspring.append(offspring1)
-                offspring.append(offspring2)
-                # 3) Evaluate the new individuales
-                offspring_eval.append(child1_eval)
-                offspring_eval.append(child2_eval)
-        n_eval += 1
+        for i in range(0, len(order) - 1, 2):
+            dad, mom = population[order[i]], population[order[i + 1]]
+            if gray_distance(dad, mom, BITSGENE) / 2 > L:
+                offspring.extend(crossover(dad, mom))
+        # 3) Evaluate the new individuals
+        offspring_fitnesses = [evaluate(child) for child in offspring]
+        n_evals += len(offspring)
         # 4) Join the parents with their offspring, and select the best P
-        # individuals to take part in the next population
-        population = np.vstack([population, np.array(offspring,dtype=object)])
-        fitnesses = np.hstack([fitnesses, offspring_eval])
-        fitnesses, population = map(list,
-                                    zip(*sorted(zip(fitnesses, population),
-                                                key=lambda x: x[0],
-                                                reverse=True)))
-        population = population[:pop]
-        fitnesses = fitnesses[:pop]
-        # 16. If the best chromosome does not change or there are no
-        # new individuals in the population, then L= L - (Linitial * 0,1)
-        if np.all(best_chromosome[0] == population[0][0]) and \
-           np.all(best_chromosome[1] == population[0][1]):
-            # FIXME: DeprecationWarning: elementwise comparison failed;
-            # this will raise an error in the future.
-            #  if best_chromosome == population[0]:
-            L = L - Linitial*0.1
-        # 17. If L <0, restart the population and initialize L
-        # The best chromosome is maintained and the remaining are generated
-        # at random
-        if L < 0:
-            population, fitnesses = start_population(rules, partitions,
-                                                     x, y, classes_dict, pop, delta)
-            population[0] = best_chromosome
-            fitnesses[0] = best_fitness
-            L = Linitial
+        # individuals (parents first on ties, as KEEL's stable sort)
+        joined = population + offspring
+        joined_fitnesses = np.array(fitnesses + offspring_fitnesses)
+        best = np.argsort(-joined_fitnesses, kind="stable")[:pop]
+        has_new = bool(np.any(best >= len(population)))
+        population = [joined[i] for i in best]
+        fitnesses = list(joined_fitnesses[best])
+        # 16. If there are no new individuals in the population, decrease L.
+        # NOTE: KEEL decreases L by 1; the paper decreases it by Linitial * 0.1
+        if not has_new:
+            L -= 1
+            # 17. If L < 0, restart the population and initialize L. The best
+            # chromosome is kept and the remaining are generated at random
+            if L < 0:
+                best_chromosome, best_fitness = population[0], fitnesses[0]
+                population, fitnesses = start_population(rules, partitions,
+                                                         x, y, classes_dict, pop, delta)
+                population[0], fitnesses[0] = best_chromosome, best_fitness
+                n_evals += pop
+                L = Linitial
         # 18. If the maximum number of evaluations isn't reached, go to Step 15
     final_rules = rule_base_from_chromosome(rules, population[0], classes_dict, partitions)
     return final_rules

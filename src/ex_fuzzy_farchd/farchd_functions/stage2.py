@@ -51,6 +51,34 @@ def wWRAcc_f(rule, x, y, partitions, pattern_weight):
 
     return wWRAcc
 
+def matching_degrees(rules, x, partitions):
+    """Matching degree of every rule with every pattern, shape (n_rules, n_patterns)."""
+    degrees = np.empty((len(rules), x.shape[0]))
+    for i, rule in enumerate(rules):
+        variables, labels = rule.get_variables_labels()
+        degrees[i] = np.prod(calculate_all_memberships(x, partitions, variables, labels), axis=1)
+    return degrees
+
+
+def wWRAcc_all(degrees, confidences, in_class, pattern_weight):
+    """wWRAcc of every rule at once; same formula as wWRAcc_f.
+
+    degrees: (n_rules, n_patterns) matching degrees.
+    confidences: (n_rules,) rule confidences.
+    in_class: (n_patterns,) boolean mask of the patterns of the rules' class.
+    pattern_weight: (n_patterns,) current pattern weights.
+    """
+    N = len(in_class)
+    weighted = degrees * pattern_weight
+    nA = weighted.sum(axis=1)
+    nAC = weighted[:, in_class].sum(axis=1)
+    nC = pattern_weight[in_class].sum()
+    NC = in_class.sum()
+    with np.errstate(divide='ignore', invalid='ignore'):
+        wWRAcc = nAC / nC * (nAC / nA - NC / N)
+    wWRAcc = np.where((nC == 0) | (nA == 0), -1.0, wWRAcc)
+    # NOTE: From KEEL source
+    return wWRAcc * confidences
 
 # Stage 2. Candidate Rule Prescreening
 def stage2(rules, x, y, partitions, kt: int):
@@ -60,43 +88,31 @@ def stage2(rules, x, y, partitions, kt: int):
         x = x.to_numpy()
     for class_j in classes:
         candidate_rule_set = [rule for rule in rules if rule.class_j == class_j]
-        # TODO: Maybe only the patterns of the given class y[y==class_j]...
-        # x_j = x[y==class_j]
-        # y_j = x[y==class_j]
+        if len(candidate_rule_set) == 0:
+             continue
+        in_class = (y == class_j)
+        # The matching degrees do not change between iterations: compute them once
+        degrees = matching_degrees(candidate_rule_set, x, partitions)
+        confidences = np.array([rule.confidence for rule in candidate_rule_set])
+        available = np.ones(len(candidate_rule_set), dtype=bool)
         pattern_count = np.zeros(y.shape)
         # 7. Set the weight of the patterns as 1
         pattern_weight = np.ones(y.shape)
         # 11. If any pattern has been covered less than kt times and there are
         # more rules in the candidate rule set
-        while np.any(pattern_count[y == class_j] < kt) and \
-                (len(candidate_rule_set) > 0):
-            best_wWRAcc = -1
-            best_idx = 0
+        while np.any(pattern_count[in_class] < kt) and available.any():
             # 8. Calculate the wWRAcc value for each rule
-            for i, rule in enumerate(candidate_rule_set):
-                wWRAcc = wWRAcc_f(rule, x, y, partitions, pattern_weight)
-                if wWRAcc > best_wWRAcc:
-                    best_wWRAcc = wWRAcc
-                    best_idx = i
+            wWRAcc = wWRAcc_all(degrees, confidences, in_class, pattern_weight)
+            wWRAcc[~available] = -np.inf
+            best_idx = int(np.argmax(wWRAcc))  # first maximum, as the original loop
             # 9. Select the best rule as part of the initial RB for Stage 3 and
-            selected_rules.append(candidate_rule_set[best_idx])
-            selected_rules[-1].wwracc = best_wWRAcc
             # remove it from the candidate rule set.
-            candidate_rule_set.pop(best_idx)
-            # Decreaste the weight of the patterns covered by the selected rule
-            # FIXME: Repeated code from wWRAcc_f and prune and generateL!
-            variables, labels = selected_rules[-1].get_variables_labels()
-            x_class = x  # [y == class_j]
-
-            # Calculate membership values using ex_fuzzy variables
-            all_memberships = calculate_all_memberships(x_class, partitions, variables, labels)
-            ACprod = np.prod(all_memberships, axis=1)
-            covered = ACprod > 0
-
-            # FIXME: count is not updated properly
-            # pattern_count[np.where(y == class_j)[0][covered]] += 1
-            pattern_count = np.where(covered, pattern_count+1, pattern_count)
-            # pattern_weight = 1 / (pattern_count + 1)
-            pattern_weight = np.where(pattern_count>=kt, 0, 1 / (pattern_count + 1))
+            selected_rules.append(candidate_rule_set[best_idx])
+            selected_rules[-1].wwracc = wWRAcc[best_idx]
+            available[best_idx] = False
+            # Decrease the weight of the patterns covered by the selected rule
+            covered = degrees[best_idx] > 0
+            pattern_count = np.where(covered, pattern_count + 1, pattern_count)
+            pattern_weight = np.where(pattern_count >= kt, 0, 1 / (pattern_count + 1))
 
     return selected_rules

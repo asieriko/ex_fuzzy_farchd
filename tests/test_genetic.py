@@ -81,13 +81,18 @@ def test_crossover_hux():
 
 
 def test_crossover_pcblx():
-    p1 = [np.ones(5), np.array([0.3, 0.45])]
-    p2 = [np.ones(5), np.array([0.2, 0.45])]
-    o1, o2 = crossover(p1, p2, 1)
-    np.testing.assert_equal(o1[0], o2[0])
-    np.testing.assert_equal(o1[0], p1[0])
-    np.testing.assert_equal(o1[0], p2[0])
-    assert p2[1][0] <= o1[1][0] <= p1[1][0]
+    # Tuning genes in [0, 1]; each child is sampled around its own parent within
+    # alpha * |difference| (KEEL xPC_BLX), clipped to [0, 1]
+    p1 = [np.ones(5), np.array([0.8, 0.95, 0.05])]
+    p2 = [np.ones(5), np.array([0.7, 0.95, 0.0])]
+    np.random.seed(0)
+    for _ in range(50):
+        o1, o2 = crossover(p1, p2, 1)
+        np.testing.assert_equal(o1[0], p1[0])
+        np.testing.assert_equal(o2[0], p2[0])
+        assert 0.7 <= o1[1][0] <= 0.9 and 0.6 <= o2[1][0] <= 0.8
+        assert o1[1][1] == o2[1][1] == 0.95      # equal genes do not change
+        assert 0.0 <= o1[1][2] <= 0.1 and 0.0 <= o2[1][2] <= 0.05
 
 def test_lateral_displacements_as_keel():
     centers = [0.0, 2.0, 6.0]          # gaps: 2 (left pair) and 4 (right pair)

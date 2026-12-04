@@ -140,16 +140,13 @@ def crossover(parent1, parent2, alpha=1):
     offspring1[0][selected_idx] = parent2[0][selected_idx]
     offspring2[0][selected_idx] = parent1[0][selected_idx]
 
-    # PCBLX
-    ai = np.minimum(offspring1[1], offspring2[1])
-    bi = np.maximum(offspring1[1], offspring2[1])
-    alpha_I = alpha * abs(ai-bi)
-    li1 = np.maximum(ai, offspring1[1]-alpha_I)
-    Ui1 = np.minimum(bi, offspring1[1]+alpha_I)
-    li2 = np.maximum(ai, offspring2[1]-alpha_I)
-    Ui2 = np.minimum(bi, offspring2[1]+alpha_I)
-    offspring1[1] = np.random.uniform(li1, Ui1)
-    offspring2[1] = np.random.uniform(li2, Ui2)
+    # PCBLX, as KEEL (Individual.xPC_BLX): each child is sampled around its own
+    # parent, within alpha * |difference| and inside [0, 1]
+    interval = alpha * np.abs(parent1[1] - parent2[1])
+    offspring1[1] = np.random.uniform(np.maximum(parent1[1] - interval, 0.0),
+                                      np.minimum(parent1[1] + interval, 1.0))
+    offspring2[1] = np.random.uniform(np.maximum(parent2[1] - interval, 0.0),
+                                      np.minimum(parent2[1] + interval, 1.0))
 
     return offspring1, offspring2
 

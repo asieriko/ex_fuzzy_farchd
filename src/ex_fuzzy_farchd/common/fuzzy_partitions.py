@@ -6,6 +6,7 @@ Created on Wed Feb  1 15:05:29 2023
 @author: asier.urio
 """
 import numpy as np
+import ex_fuzzy.fuzzy_sets as fs
 
 def generate_fuzzy_partitions(values, n_labels=3):
     """
@@ -134,6 +135,40 @@ def generate_fuzzy_partitions_lims(attribs_lims, n_labels=3):
         center += half_support
     partitions = np.swapaxes(partitions, 0, 2)
     return partitions
+
+
+def uniform_triangular_fuzzy_variables(x, n_labels=3, names=None):
+    """
+    Builds the uniform triangular partitions used by FARC-HD (strong partitions
+    with the peaks of the first and last labels at the minimum and maximum of
+    each variable) as ex-fuzzy fuzzy variables.
+
+    Parameters
+    ----------
+    x : 2D Array
+        Data, shape (n_samples, n_features).
+    n_labels : int, optional
+        Number of fuzzy terms for each variable. The default is 3.
+    names : list of str, optional
+        Names of the variables. The default is x0, x1, ...
+
+    Returns
+    -------
+    list of ex_fuzzy.fuzzy_sets.fuzzyVariable
+        One fuzzy variable per column of x. Each triangle (a, b, c) is stored
+        as the ex-fuzzy trapezoid (a, b, b, c).
+    """
+    x = np.asarray(x, dtype=float)
+    attribs_lims = np.column_stack([x.min(axis=0), x.max(axis=0)])
+    triangles = generate_fuzzy_partitions_lims(attribs_lims, n_labels=n_labels)
+    if names is None:
+        names = [f"x{i}" for i in range(x.shape[1])]
+    variables = []
+    for name, var_triangles, (low, high) in zip(names, triangles, attribs_lims):
+        fuzzy_sets = [fs.FS(f"L{j}", [a, b, b, c], [low, high])
+                      for j, (a, b, c) in enumerate(var_triangles)]
+        variables.append(fs.fuzzyVariable(name, fuzzy_sets))
+    return variables
 
 
 def label_for_data_v(data, partitions):

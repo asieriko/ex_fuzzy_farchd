@@ -8,7 +8,7 @@ Created on Sat Feb 11 10:27:42 2023
 import unittest
 import numpy as np
 
-from src.stage3 import real_to_gray, gray_distance, crossover
+from src.ex_fuzzy_farchd.farchd_functions.stage3 import real_to_gray, gray_distance, crossover
 
 
 class GeneticTestCase(unittest.TestCase):

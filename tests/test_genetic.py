@@ -155,3 +155,48 @@ def test_stage3_rejects_unknown_variant():
 
     with pytest.raises(ValueError):
         stage3([], np.zeros((1, 1)), np.zeros(1), [], {}, 2, 2, 30, .15, variant="other")
+        
+def _fitness_case():
+    from src.ex_fuzzy_farchd.farchd_functions.Item import Item
+    import pandas as pd
+
+    triangles = [[0, 0, 0, 5], [0, 5, 5, 10], [5, 10, 10, 10]]
+    partitions = [fs.fuzzyVariable("x0", [fs.FS(f"L{i}", t, [0, 10]) for i, t in enumerate(triangles)])]
+    rules = [Item([[0, 0]], support=0.3, confidence=1.0, class_j="a"),
+             Item([[0, 2]], support=0.3, confidence=1.0, class_j="b")]
+    # third pattern is at the center of label 1: no rule covers it
+    x = np.array([[0.0], [10.0], [5.0]])
+    y = pd.Series(["a", "b", "b"])
+    return rules, partitions, x, y, {"a": 0, "b": 1}
+
+
+def test_fitness_paper_and_keel():
+    from src.ex_fuzzy_farchd.farchd_functions.stage3 import chromosome_evaluation_exfuzzy
+
+    rules, partitions, x, y, classes = _fitness_case()
+    both = [np.array([1, 1]), np.array([0.5])]
+    delta = 0.15
+
+    paper = chromosome_evaluation_exfuzzy(both, rules, partitions, classes, x, y, delta, "paper")
+    keel = chromosome_evaluation_exfuzzy(both, rules, partitions, classes, x, y, delta, "keel")
+    keel_no_penalty = chromosome_evaluation_exfuzzy(both, rules, partitions, classes, x, y, delta, "keel",
+                                                    rule_penalty=False)
+
+    # paper: the uncovered pattern may still be a hit through ex-fuzzy's default class
+    hits = paper + delta * 2 / 1
+    assert np.isclose(hits, 2 / 3) or np.isclose(hits, 1.0)
+    # keel: 2 covered hits out of 3, one uncovered pattern
+    np.testing.assert_allclose(keel, 100 * 2 / 3 - delta * 2 / 1 - 5 * 1)
+    np.testing.assert_allclose(keel_no_penalty, 100 * 2 / 3 - 5 * 1)
+
+
+def test_fitness_keel_penalizes_classes_without_rules():
+    from src.ex_fuzzy_farchd.farchd_functions.stage3 import chromosome_evaluation_exfuzzy
+
+    rules, partitions, x, y, classes = _fitness_case()
+    only_a = [np.array([1, 0]), np.array([0.5])]
+
+    keel = chromosome_evaluation_exfuzzy(only_a, rules, partitions, classes, x, y, 0.15, "keel")
+
+    # 1 covered hit; patterns 2 and 3 uncovered; class "b" has no rules
+    np.testing.assert_allclose(keel, 100 * 1 / 3 - 0.15 * 2 / 2 - 5 * 2 - 5 * 1)

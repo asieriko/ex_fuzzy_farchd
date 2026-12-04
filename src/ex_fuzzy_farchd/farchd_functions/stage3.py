@@ -102,21 +102,41 @@ def rule_base_from_chromosome(master_rule_base, chromosome, classes_dict, partit
 
     return new_rule_base
 
-def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, classes_dict, x, y, delta):
+def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, classes_dict, x, y, delta, variant="paper", rule_penalty=True):
+    """
+    Fitness of a chromosome.
+
+    paper: Fitness = #Hits / N - delta * NR_initial / (NR_initial - NR + 1)
+    keel (Individual.evaluate): Fitness = 100 * #Hits / N - w1 / (NR_initial - NR + 1)
+        - 5 * #uncovered patterns - 5 * #classes without rules, with w1 = delta * NR_initial
+        (w1 = 0 after the first restart: rule_penalty=False). Uncovered patterns are not hits.
+    """
     N = len(y)
-    Hits = 0
-    if (active_rules := sum(chromosome[0])) == 0:
-        return 0
+    NRinitial = len(master_rule_base)  # number of candidate rules
+    NR = int(sum(chromosome[0]))  # number of selected rules
+    y_idx = np.asarray(y.map(classes_dict))
+    if NR == 0:
+        if variant == "paper":
+            return 0
+        w1 = delta * NRinitial if rule_penalty else 0.0
+        return -w1 / (NRinitial + 1.0) - 5.0 * N - 5.0 * len(np.unique(y_idx))
     new_rule_base = rule_base_from_chromosome(master_rule_base, chromosome, classes_dict, partitions)
 
-    y_out = new_rule_base.predict(x)
-    Hits += sum(y_out == y.map(classes_dict))
+    y_out = np.asarray(new_rule_base.predict(x))
+    hits = y_out == y_idx
 
-    NRinitial = len(master_rule_base)  # number of candidate rules
-    NR = active_rules  # number of selected rules
-    Fitness = Hits/N - delta * NRinitial/(NRinitial - NR + 1.0)
+    if variant == "paper":
+        return np.sum(hits) / N - delta * NRinitial / (NRinitial - NR + 1.0)
 
-    return Fitness
+    firing = np.asarray(new_rule_base.compute_firing_strengths(np.asarray(x)))
+    covered = np.any(firing.reshape(N, -1) > 0, axis=1)
+    n_uncovered = int(np.sum(~covered))
+    selected_classes = {classes_dict[rule.class_j]
+                        for rule, active in zip(master_rule_base, chromosome[0]) if active}
+    n_classes_uncovered = len(set(np.unique(y_idx)) - selected_classes)
+    w1 = delta * NRinitial if rule_penalty else 0.0
+    accuracy = 100.0 * np.sum(hits & covered) / N
+    return accuracy - w1 / (NRinitial - NR + 1.0) - 5.0 * n_uncovered - 5.0 * n_classes_uncovered
 
 
 def gray_distance(chromosome1, chromosome2, BITSGENE):
@@ -151,18 +171,18 @@ def crossover(parent1, parent2, alpha=1):
     return offspring1, offspring2
 
 
-def start_population(rules, partitions, x, y, classes_dict, pop, delta):
+def start_population(rules, partitions, x, y, classes_dict, pop, delta, variant="paper", rule_penalty=True):
     CS = np.ones(len(rules))
     CT = np.full(sum([len(partition.linguistic_variables) for partition in partitions if type(partition[0]) != fs.categoricalFS]), 0.5)
     population = [[CS, CT]]
     fitnesses = [chromosome_evaluation_exfuzzy(population[-1], rules,
-                                       partitions, classes_dict,x, y, delta)]
+                                       partitions, classes_dict,x, y, delta, variant, rule_penalty)]
     for _ in range(pop-1):
         CSi = np.random.randint(2, size=len(rules))
         CTi = np.random.uniform(low=0.0, high=1.0, size=len(CT))
         population.append([CSi, CTi])
         fitnesses.append(chromosome_evaluation_exfuzzy(population[-1], rules,
-                                               partitions, classes_dict,x, y, delta))
+                                               partitions, classes_dict,x, y, delta, variant, rule_penalty))
     return population, fitnesses
 
 
@@ -181,14 +201,17 @@ def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BI
     """
     if variant not in VARIANTS:
         raise ValueError(f"Unknown variant {variant!r}; use one of {VARIANTS}.")
+    rule_penalty = True  # KEEL drops the penalty on the number of rules after a restart
+    
+    
     def evaluate(chromosome):
-        return chromosome_evaluation_exfuzzy(chromosome, rules, partitions, classes_dict, x, y, delta)
+        return chromosome_evaluation_exfuzzy(chromosome, rules, partitions, classes_dict, x, y, delta, variant, rule_penalty)
  
     # 12. Generate the initial population with P chromosomes
     # 13. Evaluate the population
 
     population, fitnesses = start_population(rules, partitions,
-                                             x, y, classes_dict, pop, delta)
+                                             x, y, classes_dict, pop, delta, variant)
     n_evals = pop
     # 14. Initialize the threshold value taking into account Gray codings
     lenCT = len(population[0][1])
@@ -224,8 +247,12 @@ def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BI
             # chromosome is kept and the remaining are generated at random
             if L < 0:
                 best_chromosome, best_fitness = population[0], fitnesses[0]
+                if variant == "keel":
+                    rule_penalty = False
+                    best_fitness = evaluate(best_chromosome)
                 population, fitnesses = start_population(rules, partitions,
-                                                         x, y, classes_dict, pop, delta)
+                                                         x, y, classes_dict, pop, delta,
++                                                         variant, rule_penalty)
                 population[0], fitnesses[0] = best_chromosome, best_fitness
                 n_evals += pop
                 L = Linitial

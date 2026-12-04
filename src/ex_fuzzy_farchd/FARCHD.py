@@ -19,10 +19,12 @@ IEEE TRANSACTIONS ON FUZZY SYSTEMS
 DOI: 10.1109/TFUZZ.2011.2147794
 """
 import numpy as np
+import pandas as pd
 from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.utils.validation import check_is_fitted
 
 from src.ex_fuzzy_farchd.common.fuzzy_partitions import (
-    generate_fuzzy_partitions_lims,
+    uniform_triangular_fuzzy_variables,
     )
 from src.ex_fuzzy_farchd.farchd_functions.stage3 import stage3
 from src.ex_fuzzy_farchd.farchd_functions.stage2 import stage2
@@ -54,7 +56,6 @@ class FARCHD(ClassifierMixin, BaseEstimator):
         self.delta = delta
 
         self.partitions = partitions
-        self.rules = None
         self.classes_dict = classes_dict
 
 
@@ -63,56 +64,55 @@ class FARCHD(ClassifierMixin, BaseEstimator):
         Fit the FARCHD model to the data.
 
         Parameters:
-        x (numpy.ndarray): Input data.
-        y (numpy.ndarray): Target labels.
+        x (array-like or pandas.DataFrame): Input data, shape (n_samples, n_features).
+        y (array-like or pandas.Series): Target labels, shape (n_samples,).
 
         Returns:
-        tuple: A tuple containing the rules and partitions.
+        elf: the fitted estimator. The learned rule base is in rules_,
+        the fuzzy partitions used in partitions_ and the classes in classes_.
         """
+        x = np.asarray(x)
+        y = pd.Series(np.asarray(y))
+        self.n_features_in_ = x.shape[1]
+        self.classes_ = np.unique(y)
+
         if self.partitions is None:
-            # FIXME: self.attribs_lims is not defined, check also categorical variables
-            attribs_lims = [(x[:, i].min(), x[:, i].max()) for i in range(x.shape[1])]
-            self.partitions = generate_fuzzy_partitions_lims(attribs_lims,
-                                                 n_labels=self.n_labels)
-        # FIXME: update to ex_fuzzy partition generator, remember that farchd uses triangulars, equally partitioned
+            # FIXME: check also categorical variables
+            self.partitions_ = uniform_triangular_fuzzy_variables(x, n_labels=self.n_labels)
+        else:
+            self.partitions_ = self.partitions
+
         if self.classes_dict is None:
-            self.classes_dict = {c: i for i,c in enumerate(np.unique(y))}
+            self.classes_dict_ = {c: i for i, c in enumerate(self.classes_)}
+        else:
+            self.classes_dict_ = self.classes_dict
 
         print("Stage 1:", end=" ")
-        items = stage1(x, y, self.partitions, self.min_support, self.maxconf, self.max_depth)
+        items = stage1(x, y, self.partitions_, self.min_support, self.maxconf, self.max_depth)
         print(len(items), "rules")
         print("Stage 2:", end=" ")
-        items = stage2(items, x, y, self.partitions, self.kt)
+        items = stage2(items, x, y, self.partitions_, self.kt)
         print(len(items), "rules")
         print("Stage 3:")
-        self.rules = stage3(items, x, y, self.partitions, self.classes_dict, self.pop, self.evaluations, self.BITSGENE, self.delta)
-        print(sum([len(x) for x in self.rules]), "rules")
-        return self.rules
+        self.rules_ = stage3(items, x, y, self.partitions_, self.classes_dict_, self.pop, self.evaluations, self.BITSGENE, self.delta)
+        print(sum([len(x) for x in self.rules_]), "rules")
+        return self
 
     def predict(self, x):
         """
         Predict the class labels for the input data using the trained rules.
 
         Parameters:
-        x (numpy.ndarray): Input data.
+        x (array-like or pandas.DataFrame): Input data, shape (n_samples, n_features)
+        or a single sample of shape (n_features,).
 
         Returns:
-        numpy.ndarray: Predicted class labels.
+        numpy.ndarray: Predicted class labels, with the same values as y in fit.
         """
+        check_is_fitted(self, "rules_")
+        x = np.asarray(x)
         if x.ndim == 1:
-            return [self.predict_one(np.expand_dims(x, axis=0))]
-        elif x.ndim == 2:
-            return self.predict_one(x)
-
-
-    def predict_one(self, x):
-        """
-        Predict the class labels for the input data using the trained rules.
-
-        Parameters:
-        x (numpy.ndarray): Input data.
-
-        Returns:
-        numpy.ndarray: Predicted class labels.
-        """
-        return self.rules.predict(x)
+            x = np.expand_dims(x, axis=0)
+        indices = np.asarray(self.rules_.predict(x)).astype(int)
+        index_to_class = {i: c for c, i in self.classes_dict_.items()}
+        return np.array([index_to_class[i] for i in indices])

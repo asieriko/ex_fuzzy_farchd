@@ -43,7 +43,8 @@ print("Train")
 farchd = FARCHD(partitions=fuzzy_variables, classes_dict=classes_dict,
                 n_labels=5, max_depth=3, min_support=0.05, maxconf=0.8,
                 kt=2, pop=50, evaluations=15, BITSGENE=30, delta=0.2)
-rules = farchd.fit(X, y)
+farchd.fit(X, y)
+rules = farchd.rules_
 
 print("Discovered rule base with rules for each class")
 rules.print_rules()
@@ -58,5 +59,5 @@ y_test = data_info.get_y_series()
 
 y_predicted = farchd.predict(X_test)
 
-accuracy = sum(y_predicted == y_test.map(classes_dict))/len(y_test)
+accuracy = np.mean(y_predicted == y_test.to_numpy())
 print(f"Test Accuracy class = {accuracy*100:.2f}")

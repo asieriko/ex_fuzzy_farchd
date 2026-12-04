@@ -52,10 +52,30 @@ def test_chi_classifier_on_iris_with_text_labels():
     X, y = load_iris(return_X_y=True)
     names = np.array(["setosa", "versicolor", "virginica"])
     partitions = uniform_triangular_fuzzy_variables(X, n_labels=3)
-    model = ChiFuzzyRulesClassifier(fuzzy_type=fs.FUZZY_SETS.t1, linguistic_variables=partitions)
+    model = ChiFuzzyRulesClassifier(partitions=partitions)
 
-    model.fit(X, names[y])
-    accuracy = np.mean(np.asarray(model.predict(X)) == y)
+    assert model.fit(X, names[y]) is model
+    y_pred = model.predict(X)
 
-    assert accuracy > 0.9
-    assert all(rule.weight > 0 for rule in model.rule_base.get_rules())
+    assert set(y_pred) <= set(names)
+    assert model.score(X, names[y]) > 0.9
+    assert all(rule.weight > 0 for rule in model.rule_base_.get_rules())
+    
+def test_chi_default_partitions_and_sklearn_tools():
+    from sklearn.base import clone
+    from sklearn.datasets import load_wine
+    from sklearn.exceptions import NotFittedError
+    from sklearn.model_selection import cross_val_score
+
+    X, y = load_wine(return_X_y=True)
+    model = ChiFuzzyRulesClassifier(n_labels=3, rule_weight="CF")
+
+    with pytest.raises(NotFittedError):
+        model.predict(X)
+    scores = cross_val_score(model, X, y, cv=3)
+    assert np.all(scores > 0.8)
+
+    model.fit(X, y)
+    assert model.partitions is None and len(model.partitions_) == X.shape[1]
+    assert [fset.name for fset in model.partitions_[0].linguistic_variables] == ["Low", "Medium", "High"]
+    assert clone(model).get_params() == model.get_params()

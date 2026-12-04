@@ -38,8 +38,7 @@ classes_dict = {c: i for i,c  in enumerate(np.unique(y))}
 
 print("Chi classifier")
 
-model = ChiFuzzyRulesClassifier(10, 3, fs.FUZZY_SETS.t1, verbose=False, tolerance=0.0,
-                                n_linguistic_variables=3, linguistic_variables=fuzzy_variables)
+model = ChiFuzzyRulesClassifier(partitions=fuzzy_variables)
 # Train
 print("Train")
 
@@ -57,5 +56,5 @@ X_test = data_info.get_x_dataframe()
 y_test = data_info.get_y_series()
 y_predicted = model.predict(X_test)
 
-accuracy = sum(y_predicted == y_test.map(classes_dict))/len(y_test)
+accuracy = np.mean(y_predicted == y_test.to_numpy())
 print(f"Test Accuracy class = {accuracy*100:.2f}")

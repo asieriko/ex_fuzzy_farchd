@@ -197,13 +197,17 @@ def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, clas
     accuracy = 100.0 * np.sum(hits) / N
     return accuracy - w1 / (NRinitial - NR + 1.0) - 5.0 * n_uncovered - 5.0 * n_classes_uncovered
 
+def gray_codes(genes, BITSGENE=30):
+    """Gray codes (as integers) of tuning genes in [0, 1], with BITSGENE bits each."""
+    scaled = ((2**BITSGENE - 1) * np.asarray(genes, dtype=float) + 0.5).astype(np.uint64)
+    return scaled ^ (scaled >> np.uint64(1))
+
 
 def gray_distance(chromosome1, chromosome2, BITSGENE):
+    """Hamming distance between two chromosomes: CS bits plus the Gray codes of the CT genes."""
     c1, c2 = chromosome1[0], chromosome2[0]
-    # Tuning genes are in [0, 1]; real_to_gray expects [-0.5, 0.5]
-    c1i = np.array([real_to_gray(gene - 0.5) for gene in chromosome1[1]])
-    c2i = np.array([real_to_gray(gene - 0.5) for gene in chromosome2[1]])
-    return np.sum(c1 != c2) + np.sum(c1i != c2i)
+    different_bits = gray_codes(chromosome1[1], BITSGENE) ^ gray_codes(chromosome2[1], BITSGENE)
+    return int(np.sum(c1 != c2) + np.sum(np.bitwise_count(different_bits)))
 
 
 def crossover(parent1, parent2, alpha=1):

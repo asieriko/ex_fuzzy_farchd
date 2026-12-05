@@ -224,3 +224,13 @@ def test_additive_combination_with_confidence_and_default_class():
 
     np.testing.assert_array_equal(paper, [0, 0, 1, 1])   # tie and no match -> default class
     np.testing.assert_array_equal(keel, [0, 0, 0, -1])   # tie -> first class, no match -> -1
+
+
+def test_gray_codes_match_real_to_gray():
+    from src.ex_fuzzy_farchd.farchd_functions.stage3 import gray_codes
+
+    rng = np.random.default_rng(0)
+    genes = np.concatenate([[0.0, 0.5, 1.0, 1 / 2**30], rng.uniform(0, 1, 50)])
+    for gene, code in zip(genes, gray_codes(genes, 30)):
+        bits = np.array([int(b) for b in np.binary_repr(int(code), 30)])
+        np.testing.assert_equal(bits, real_to_gray(gene - 0.5, 30))

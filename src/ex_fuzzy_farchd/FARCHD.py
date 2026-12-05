@@ -95,7 +95,7 @@ class FARCHD(ClassifierMixin, BaseEstimator):
         items = stage2(items, x, y, self.partitions_, self.kt)
         self._log(f"Stage 2: {len(items)} rules")
         self.rules_ = stage3(items, x, y, self.partitions_, self.classes_dict_, self.pop, self.evaluations, self.BITSGENE, self.delta, self.variant)
-        self._log(f"Stage 3: {sum(len(rule_base) for rule_base in self.rules_)} rules")
+        self._log(f"Stage 3: {len(self.rules_)} rules")
         return self
     
     def _log(self, message):

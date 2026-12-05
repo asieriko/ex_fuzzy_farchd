@@ -183,8 +183,9 @@ def test_fitness_paper_and_keel():
     keel_no_penalty = chromosome_evaluation_exfuzzy(both, rules, partitions, classes, x, y, delta, "keel",
                                                     rule_penalty=False)
 
-    # paper: 2 hits out of 3 (the uncovered pattern gets class "a"), one uncovered patternh ex-fuzzy's default class
-    np.testing.assert_allclose(paper, 2 / 3 - delta * 2 / 1 - 1)
+    # paper: the uncovered pattern gets the default class ("b", the most frequent), so
+    # 3 hits out of 3, minus one uncovered pattern
+    np.testing.assert_allclose(paper, 3 / 3 - delta * 2 / 1 - 1)
 
     # keel: 2 covered hits out of 3, one uncovered pattern
     np.testing.assert_allclose(keel, 100 * 2 / 3 - delta * 2 / 1 - 5 * 1)
@@ -200,6 +201,26 @@ def test_fitness_penalizes_classes_without_rules():
     keel = chromosome_evaluation_exfuzzy(only_a, rules, partitions, classes, x, y, 0.15, "keel")
     paper = chromosome_evaluation_exfuzzy(only_a, rules, partitions, classes, x, y, 0.15, "paper")
 
-    # 1 covered hit; patterns 2 and 3 uncovered; class "b" has no rules
+    # patterns 2 and 3 uncovered; class "b" has no rules.
+    # keel: 1 covered hit. paper: the uncovered patterns get the default class "b" (hits)
     np.testing.assert_allclose(keel, 100 * 1 / 3 - 0.15 * 2 / 2 - 5 * 2 - 5 * 1)
-    np.testing.assert_allclose(paper, 1 / 3 - 0.15 * 2 / 2 - 2 - 1)
+    np.testing.assert_allclose(paper, 3 / 3 - 0.15 * 2 / 2 - 2 - 1)
+
+
+def test_additive_combination_with_confidence_and_default_class():
+    from src.ex_fuzzy_farchd.farchd_functions.Item import Item
+    from src.ex_fuzzy_farchd.farchd_functions.stage3 import predict_from_matching
+
+    items = [Item([[0, 0]], confidence=0.9, class_j="a"),
+             Item([[0, 1]], confidence=0.5, class_j="b"),
+             Item([[1, 1]], confidence=0.5, class_j="b")]
+    classes = {"a": 0, "b": 1}
+    matching = np.array([[1.0, 0.8, 0.5, 0.0],
+                         [0.0, 1.0, 0.9, 0.0],
+                         [0.0, 0.0, 0.0, 0.0]])
+    # votes a: [0.9, 0.72, 0.45, 0]; votes b: [0, 0.5, 0.45, 0]
+    paper = predict_from_matching(matching, items, classes, 2, default_class=1, variant="paper")
+    keel = predict_from_matching(matching, items, classes, 2, default_class=1, variant="keel")
+
+    np.testing.assert_array_equal(paper, [0, 0, 1, 1])   # tie and no match -> default class
+    np.testing.assert_array_equal(keel, [0, 0, 0, -1])   # tie -> first class, no match -> -1

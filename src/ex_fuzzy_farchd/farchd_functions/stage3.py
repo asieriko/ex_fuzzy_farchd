@@ -76,31 +76,89 @@ def real_to_gray(number, bits=30):
     gray = np.array([int(n) for n in gray])
     return gray
 
-def reshape_chromosome(chromosome_flat, master_rule_base):
-    lengths = [len(sublist) for sublist in master_rule_base]
-    reshaped = []
-    idx = 0
-    for l in lengths:
-        reshaped.append(chromosome_flat[idx:idx+l])
-        idx += l
-    return reshaped
+def rule_matching(items, partitions, x):
+    """
+    Matching degree of each rule with each pattern: product t-norm of the memberships of
+    its antecedents (paper, Section III-A). Shape (n_rules, n_samples).
 
-def rule_base_from_chromosome(master_rule_base, chromosome, classes_dict, partitions):
-    if sum(chromosome[0]) == 0:
-        # FIXME: return empty rule base?
-        return 0
-    new_rule_base = items_to_master_rule_base(master_rule_base, classes_dict, partitions)
-    rules_activations = reshape_chromosome(chromosome[0], new_rule_base)
+    For type-2 partitions the membership interval is reduced to its midpoint (the paper
+    only uses type-1 sets).
+    """
+    x = np.asarray(x, dtype=float)
+    cache = {}
+    matching = np.ones((len(items), x.shape[0]))
+    for r, item in enumerate(items):
+        for variable, label in zip(item.variables, item.labels):
+            key = (int(variable), int(label))
+            if key not in cache:
+                membership = np.asarray(partitions[key[0]][key[1]].membership(x[:, key[0]]), dtype=float)
+                if membership.ndim == 2:  # interval-valued (type-2)
+                    membership = membership.mean(axis=1)
+                cache[key] = membership
+            matching[r] *= cache[key]
+    return matching
 
-    for rule_base, activations in zip(new_rule_base, rules_activations):
-        for ix, (rule, active) in enumerate(zip(rule_base, activations)):
-            if active == 0:
-                rule_base.remove_rule(ix)
 
-    translated_partitons = translate_ex_fuzzy_partitions(partitions, chromosome[1])
-    new_rule_base.antecedents = translated_partitons
+def predict_from_matching(matching, items, classes_dict, n_classes, default_class, variant="paper"):
+    """
+    Fuzzy reasoning method of the weighted vote or additive combination (paper, eq. 2):
+    each rule votes for its class with matching degree x rule weight (the confidence, eq. 1)
+    and the class with the largest total vote wins.
 
-    return new_rule_base
+    paper: patterns with a tie or that no rule matches get the default class (the class
+        with most training patterns).
+    keel: ties go to the first class; patterns that no rule matches get -1 (unclassified).
+    """
+    votes = np.zeros((n_classes, matching.shape[1]))
+    if len(items):
+        weights = np.array([item.confidence for item in items], dtype=float)
+        classes = np.array([classes_dict[item.class_j] for item in items])
+        np.add.at(votes, classes, matching * weights[:, None])
+    best = votes.max(axis=0)
+    prediction = votes.argmax(axis=0)
+    if variant == "paper":
+        tie = np.sum(votes == best, axis=0) > 1
+        prediction[(best <= 0) | tie] = default_class
+    else:
+        prediction[best <= 0] = -1
+    return prediction
+
+
+class TunedRuleBase:
+    """
+    Rule base obtained by stage 3: the selected rules (Items) with the tuned partitions,
+    using FARC-HD's inference (predict_from_matching).
+    """
+
+    def __init__(self, items, partitions, classes_dict, default_class, variant="paper"):
+        self.items = list(items)
+        self.partitions = partitions
+        self.classes_dict = classes_dict
+        self.default_class = default_class
+        self.variant = variant
+
+    def __len__(self):
+        return len(self.items)
+
+    def predict(self, x):
+        """Class index of each pattern. Unclassified patterns (keel) get the default class."""
+        matching = rule_matching(self.items, self.partitions, x)
+        prediction = predict_from_matching(matching, self.items, self.classes_dict,
+                                           len(self.classes_dict), self.default_class, self.variant)
+        prediction[prediction < 0] = self.default_class
+        return prediction
+
+    def to_master_rule_base(self):
+        """The rules as an ex-fuzzy MasterRuleBase (for printing or plotting)."""
+        return items_to_master_rule_base(self.items, self.classes_dict, self.partitions)
+
+    def print_rules(self, return_rules: bool = False):
+        return self.to_master_rule_base().print_rules(return_rules)
+
+
+def selected_items(rules, chromosome):
+    return [rule for rule, active in zip(rules, chromosome[0]) if active]
+
 
 def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, classes_dict, x, y, delta, variant="paper", rule_penalty=True):
     """
@@ -112,34 +170,31 @@ def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, clas
     keel (Individual.evaluate): Fitness = 100 * #Hits / N - w1 / (NR_initial - NR + 1)
         - 5 * #uncovered patterns - 5 * #classes without rules, with w1 = delta * NR_initial
         (w1 = 0 after the first restart: rule_penalty=False). Uncovered patterns are not hits.
+    
+    :param master_rule_base: list of candidate rules (Items).
     """
     N = len(y)
     NRinitial = len(master_rule_base)  # number of candidate rules
     NR = int(sum(chromosome[0]))  # number of selected rules
-    y_idx = np.asarray(y.map(classes_dict))
-    if NR == 0:
-        n_classes = len(np.unique(y_idx))
-        if variant == "paper":
-            return  -delta * NRinitial / (NRinitial + 1.0) - N - n_classes
-        w1 = delta * NRinitial if rule_penalty else 0.0
-        return -w1 / (NRinitial + 1.0) - 5.0 * N - 5.0 * n_classes
-    new_rule_base = rule_base_from_chromosome(master_rule_base, chromosome, classes_dict, partitions)
+    y_idx = np.asarray(y.map(classes_dict) if hasattr(y, "map") else y)
+    n_classes = len(classes_dict)
+    default_class = int(np.argmax(np.bincount(y_idx, minlength=n_classes)))
 
-    y_out = np.asarray(new_rule_base.predict(x))
-    hits = y_out == y_idx
-
-    firing = np.asarray(new_rule_base.compute_firing_strengths(np.asarray(x)))
-    covered = np.any(firing.reshape(N, -1) > 0, axis=1)
+    items = selected_items(master_rule_base, chromosome)
+    tuned = translate_ex_fuzzy_partitions(partitions, chromosome[1])
+    matching = rule_matching(items, tuned, x)
+    covered = np.any(matching > 0, axis=0)
+    prediction = predict_from_matching(matching, items, classes_dict, n_classes, default_class, variant)
+    hits = prediction == y_idx
     n_uncovered = int(np.sum(~covered))
-    selected_classes = {classes_dict[rule.class_j]
-                        for rule, active in zip(master_rule_base, chromosome[0]) if active}
+    selected_classes = {classes_dict[item.class_j] for item in items}
     n_classes_uncovered = len(set(np.unique(y_idx)) - selected_classes)
     if variant == "paper":
         return (np.sum(hits) / N - delta * NRinitial / (NRinitial - NR + 1.0)
                 - n_classes_uncovered - n_uncovered)
 
     w1 = delta * NRinitial if rule_penalty else 0.0
-    accuracy = 100.0 * np.sum(hits & covered) / N
+    accuracy = 100.0 * np.sum(hits) / N
     return accuracy - w1 / (NRinitial - NR + 1.0) - 5.0 * n_uncovered - 5.0 * n_classes_uncovered
 
 
@@ -274,5 +329,8 @@ def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BI
                 n_evals += pop
                 L = Linitial
         # 18. If the maximum number of evaluations isn't reached, go to Step 15
-    final_rules = rule_base_from_chromosome(rules, population[0], classes_dict, partitions)
-    return final_rules
+    y_idx = np.asarray(y.map(classes_dict) if hasattr(y, "map") else y)
+    default_class = int(np.argmax(np.bincount(y_idx, minlength=len(classes_dict))))
+    best = population[0]
+    return TunedRuleBase(selected_items(rules, best), translate_ex_fuzzy_partitions(partitions, best[1]),
+                         classes_dict, default_class, variant)

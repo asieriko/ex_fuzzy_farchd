@@ -5,7 +5,7 @@ Created on Sun Feb 19 13:51:00 2023
 
 @author: asier
 """
-from copy import deepcopy
+from copy import copy
 import numpy as np
 import ex_fuzzy.fuzzy_sets as fs
 from src.ex_fuzzy_farchd.farchd_functions.Item import items_to_master_rule_base
@@ -44,10 +44,13 @@ def translate_ex_fuzzy_partitions(partitions: list, tunning_value_list: list[flo
     :param tunning_value_list: one gene in [0, 1] per label of each non-categorical
         variable, in order (see lateral_displacements).
     """
-    partitionscopy = deepcopy(partitions)
+    # Only the tuned parameters change: shallow copies of the variables and sets are
+    # enough (and much faster than deepcopy, which dominated the cost of stage 3)
+    partitionscopy = []
     ix = 0
-    for fuzzy_variable in partitionscopy:
+    for fuzzy_variable in partitions:
         if type(fuzzy_variable[0]) == fs.categoricalFS or type(fuzzy_variable[0]) == fs.categoricalIVFS:
+            partitionscopy.append(fuzzy_variable)
             continue
 
         nfs = len(fuzzy_variable.linguistic_variables)
@@ -58,13 +61,19 @@ def translate_ex_fuzzy_partitions(partitions: list, tunning_value_list: list[flo
         else:
             centers = [fset.secondMF_upper[1] for fset in fuzzy_variable.linguistic_variables]
         displacements = lateral_displacements(centers, genes)
+        tuned_sets = []
         for fuzzy_set, displacement in zip(fuzzy_variable.linguistic_variables, displacements):
+            tuned_set = copy(fuzzy_set)
             # FIXME: Deal with IVFS
             if fuzzy_set.type() == fs.FUZZY_SETS.t1:
-                fuzzy_set.membership_parameters = (np.array(fuzzy_set.membership_parameters) + displacement).tolist()
+                tuned_set.membership_parameters = (np.array(fuzzy_set.membership_parameters) + displacement).tolist()
             elif fuzzy_set.type() == fs.FUZZY_SETS.t2:
-                fuzzy_set.secondMF_lower = (np.array(fuzzy_set.secondMF_lower) + displacement).tolist()
-                fuzzy_set.secondMF_upper = (np.array(fuzzy_set.secondMF_upper) + displacement).tolist()
+                tuned_set.secondMF_lower = (np.array(fuzzy_set.secondMF_lower) + displacement).tolist()
+                tuned_set.secondMF_upper = (np.array(fuzzy_set.secondMF_upper) + displacement).tolist()
+            tuned_sets.append(tuned_set)
+        tuned_variable = copy(fuzzy_variable)
+        tuned_variable.linguistic_variables = tuned_sets
+        partitionscopy.append(tuned_variable)
 
     return partitionscopy
 
@@ -76,6 +85,26 @@ def real_to_gray(number, bits=30):
     gray = np.array([int(n) for n in gray])
     return gray
 
+
+def _membership(fuzzy_set, values):
+    membership = np.asarray(fuzzy_set.membership(values), dtype=float)
+    if membership.ndim == 2:  # interval-valued (type-2): midpoint of the interval
+        membership = membership.mean(axis=1)
+    return membership
+
+
+def _matching_from(items, n_samples, get_membership):
+    cache = {}
+    matching = np.ones((len(items), n_samples))
+    for r, item in enumerate(items):
+        for variable, label in zip(item.variables, item.labels):
+            key = (int(variable), int(label))
+            if key not in cache:
+                cache[key] = get_membership(*key)
+            matching[r] *= cache[key]
+    return matching
+
+
 def rule_matching(items, partitions, x):
     """
     Matching degree of each rule with each pattern: product t-norm of the memberships of
@@ -85,18 +114,53 @@ def rule_matching(items, partitions, x):
     only uses type-1 sets).
     """
     x = np.asarray(x, dtype=float)
-    cache = {}
-    matching = np.ones((len(items), x.shape[0]))
-    for r, item in enumerate(items):
-        for variable, label in zip(item.variables, item.labels):
-            key = (int(variable), int(label))
-            if key not in cache:
-                membership = np.asarray(partitions[key[0]][key[1]].membership(x[:, key[0]]), dtype=float)
-                if membership.ndim == 2:  # interval-valued (type-2)
-                    membership = membership.mean(axis=1)
-                cache[key] = membership
-            matching[r] *= cache[key]
-    return matching
+    return _matching_from(items, x.shape[0],
+                          lambda variable, label: _membership(partitions[variable][label], x[:, variable]))
+
+
+class LateralTuning:
+    """
+    Applies the lateral tuning of a chromosome without building new fuzzy variables: the
+    parameters of the trapezoidal/triangular sets are read once, and for each chromosome
+    only the memberships that the selected rules need are computed. Gives the same values
+    as translate_ex_fuzzy_partitions followed by rule_matching (other kinds of fuzzy sets
+    use that slower path).
+    """
+
+    def __init__(self, partitions):
+        self.partitions = partitions
+        self.gene_slices, self.params = {}, {}
+        self.fast = True
+        ix = 0
+        for variable, fuzzy_variable in enumerate(partitions):
+            if type(fuzzy_variable[0]) == fs.categoricalFS or type(fuzzy_variable[0]) == fs.categoricalIVFS:
+                continue
+            n_labels = len(fuzzy_variable.linguistic_variables)
+            self.gene_slices[variable] = slice(ix, ix + n_labels)
+            ix += n_labels
+            if all(type(fset) in (fs.FS, fs.triangularFS) for fset in fuzzy_variable.linguistic_variables):
+                self.params[variable] = np.array([fset.membership_parameters
+                                                  for fset in fuzzy_variable.linguistic_variables], dtype=float)
+            else:
+                self.fast = False
+
+    def rule_matching(self, items, genes, x):
+        """Same as rule_matching(items, translate_ex_fuzzy_partitions(partitions, genes), x)."""
+        x = np.asarray(x, dtype=float)
+        if not self.fast:
+            return rule_matching(items, translate_ex_fuzzy_partitions(self.partitions, genes), x)
+        displacements = {}
+
+        def get_membership(variable, label):
+            if variable not in self.gene_slices:  # categorical: not tuned
+                return _membership(self.partitions[variable][label], x[:, variable])
+            if variable not in displacements:
+                displacements[variable] = lateral_displacements(self.params[variable][:, 1],
+                                                                genes[self.gene_slices[variable]])
+            params = (self.params[variable][label] + displacements[variable][label]).tolist()
+            return np.asarray(fs.trapezoidal_membership(x[:, variable], params), dtype=float)
+
+        return _matching_from(items, x.shape[0], get_membership)
 
 
 def predict_from_matching(matching, items, classes_dict, n_classes, default_class, variant="paper"):
@@ -160,7 +224,7 @@ def selected_items(rules, chromosome):
     return [rule for rule, active in zip(rules, chromosome[0]) if active]
 
 
-def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, classes_dict, x, y, delta, variant="paper", rule_penalty=True):
+def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, classes_dict, x, y, delta, variant="paper", rule_penalty=True, tuning=None):
     """
     Fitness of a chromosome.
 
@@ -172,6 +236,7 @@ def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, clas
         (w1 = 0 after the first restart: rule_penalty=False). Uncovered patterns are not hits.
     
     :param master_rule_base: list of candidate rules (Items).
+    :param tuning: LateralTuning of the partitions (built here if None).
     """
     N = len(y)
     NRinitial = len(master_rule_base)  # number of candidate rules
@@ -181,8 +246,9 @@ def chromosome_evaluation_exfuzzy(chromosome, master_rule_base, partitions, clas
     default_class = int(np.argmax(np.bincount(y_idx, minlength=n_classes)))
 
     items = selected_items(master_rule_base, chromosome)
-    tuned = translate_ex_fuzzy_partitions(partitions, chromosome[1])
-    matching = rule_matching(items, tuned, x)
+    if tuning is None:
+        tuning = LateralTuning(partitions)
+    matching = tuning.rule_matching(items, chromosome[1], x)
     covered = np.any(matching > 0, axis=0)
     prediction = predict_from_matching(matching, items, classes_dict, n_classes, default_class, variant)
     hits = prediction == y_idx
@@ -234,18 +300,18 @@ def crossover(parent1, parent2, alpha=1):
     return offspring1, offspring2
 
 
-def start_population(rules, partitions, x, y, classes_dict, pop, delta, variant="paper", rule_penalty=True):
+def start_population(rules, partitions, x, y, classes_dict, pop, delta, variant="paper", rule_penalty=True, tuning=None):
     CS = np.ones(len(rules))
     CT = np.full(sum([len(partition.linguistic_variables) for partition in partitions if type(partition[0]) != fs.categoricalFS]), 0.5)
     population = [[CS, CT]]
     fitnesses = [chromosome_evaluation_exfuzzy(population[-1], rules,
-                                       partitions, classes_dict,x, y, delta, variant, rule_penalty)]
+                                       partitions, classes_dict,x, y, delta, variant, rule_penalty, tuning)]
     for _ in range(pop-1):
         CSi = np.random.randint(2, size=len(rules))
         CTi = np.random.uniform(low=0.0, high=1.0, size=len(CT))
         population.append([CSi, CTi])
         fitnesses.append(chromosome_evaluation_exfuzzy(population[-1], rules,
-                                               partitions, classes_dict,x, y, delta, variant, rule_penalty))
+                                               partitions, classes_dict,x, y, delta, variant, rule_penalty, tuning))
     return population, fitnesses
 
 
@@ -265,16 +331,19 @@ def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BI
     if variant not in VARIANTS:
         raise ValueError(f"Unknown variant {variant!r}; use one of {VARIANTS}.")
     rule_penalty = True  # KEEL drops the penalty on the number of rules after a restart
+    tuning = LateralTuning(partitions)
+    # class indices computed once (y.map in every evaluation was a noticeable cost)
+    y = np.asarray(y.map(classes_dict) if hasattr(y, "map") else y)
     
     
     def evaluate(chromosome):
-        return chromosome_evaluation_exfuzzy(chromosome, rules, partitions, classes_dict, x, y, delta, variant, rule_penalty)
+        return chromosome_evaluation_exfuzzy(chromosome, rules, partitions, classes_dict, x, y, delta, variant, rule_penalty, tuning)
  
     # 12. Generate the initial population with P chromosomes
     # 13. Evaluate the population
 
     population, fitnesses = start_population(rules, partitions,
-                                             x, y, classes_dict, pop, delta, variant)
+                                             x, y, classes_dict, pop, delta, variant, tuning=tuning)
     n_evals = pop
     # 14. Initialize the threshold value taking into account Gray codings
     lenCT = len(population[0][1])
@@ -328,7 +397,7 @@ def stage3(rules, x, y, partitions, classes_dict, pop: int, evaluations: int, BI
                     best_fitness = evaluate(best_chromosome)
                 population, fitnesses = start_population(rules, partitions,
                                                          x, y, classes_dict, pop, delta,
-                                                         variant, rule_penalty)
+                                                         variant, rule_penalty, tuning)
                 population[0], fitnesses[0] = best_chromosome, best_fitness
                 n_evals += pop
                 L = Linitial

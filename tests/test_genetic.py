@@ -234,3 +234,26 @@ def test_gray_codes_match_real_to_gray():
     for gene, code in zip(genes, gray_codes(genes, 30)):
         bits = np.array([int(b) for b in np.binary_repr(int(code), 30)])
         np.testing.assert_equal(bits, real_to_gray(gene - 0.5, 30))
+
+
+@pytest.mark.parametrize("fuzzy_type", [fs.FUZZY_SETS.t1, fs.FUZZY_SETS.t2])
+def test_lateral_tuning_fast_path_matches_translated_partitions(fuzzy_type):
+    import ex_fuzzy.utils as utils
+    from sklearn.datasets import load_iris
+    from src.ex_fuzzy_farchd.common.fuzzy_partitions import uniform_triangular_fuzzy_variables
+    from src.ex_fuzzy_farchd.farchd_functions.Item import Item
+    from src.ex_fuzzy_farchd.farchd_functions.stage3 import LateralTuning, rule_matching
+
+    X, _ = load_iris(return_X_y=True)
+    if fuzzy_type == fs.FUZZY_SETS.t1:
+        partitions = uniform_triangular_fuzzy_variables(X, n_labels=5)
+    else:
+        partitions = utils.construct_partitions(X, fuzzy_type, n_partitions=3)
+    n_labels = len(partitions[0].linguistic_variables)
+    items = [Item([[0, 0], [2, n_labels - 1]]), Item([[1, 1]]), Item([[3, n_labels - 1], [1, 0]])]
+    genes = np.random.default_rng(0).uniform(0, 1, n_labels * X.shape[1])
+
+    fast = LateralTuning(partitions).rule_matching(items, genes, X)
+    slow = rule_matching(items, translate_ex_fuzzy_partitions(partitions, genes), X)
+
+    np.testing.assert_array_equal(fast, slow)

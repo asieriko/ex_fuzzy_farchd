@@ -158,6 +158,78 @@ def compute_support(L, x, y, class_i, partitions, min_support_cj, maxconf=0.85):
                 Rules.append(item)
     return Li, Rules
 
+def _all_memberships(x, partitions):
+    """Membership of every pattern to every label: M[variable][label] -> array (n_samples,)."""
+    return [[np.asarray(fuzzy_set.membership(x[:, variable]))
+             for fuzzy_set in fuzzy_variable.linguistic_variables]
+            for variable, fuzzy_variable in enumerate(partitions)]
+
+
+def _stage1_class(memberships, in_class, class_i, min_support_cj, maxconf, depth_max):
+    """
+    Search tree of one class (steps 2 to 6), with the memberships computed once.
+
+    Same rules, in the same order and with the same support and confidence, as
+    generateL1 + apriori_gen + compute_support. The matching degree of a new node is the
+    one of its parent times the membership of the added item, so no membership is
+    recomputed, and only items with the same prefix are paired (the only compatible ones).
+    """
+    N = len(in_class)
+    rules = []
+    # 2. Create the levels 0 and 1 of the tree
+    level, level_matching = [], []
+    for i, variable_memberships in enumerate(memberships):
+        for j, matching in enumerate(variable_memberships):
+            support = matching[in_class].sum() / N
+            if support > min_support_cj:
+                confidence = support * N / matching.sum()
+                new_item = Item([[i, j]], support, confidence, class_i)
+                # From Keel implementation
+                if confidence <= maxconf:
+                    level.append(new_item)
+                    level_matching.append(matching)
+                if confidence > 0.4:
+                    rules.append(new_item)
+
+    # 5. If there are more than two nodes in the new level, and the depth
+    # of the tree is less than dept_max -> goto step 3
+    for _ in range(depth_max - 1):
+        if len(level) < 2:
+            break
+        # 3. Create a new level in the tree (as apriori_gen: pairs in list order)
+        # NOTE: 4. prune() is not applied: its loop is currently empty (range(n - 1, -1)),
+        # so it never removes nodes
+        groups = {}
+        for index, item in enumerate(level):
+            groups.setdefault(tuple(map(tuple, item.values[:-1])), []).append(index)
+        new_level, new_matching = [], []
+        for a, item_a in enumerate(level):
+            for b in groups[tuple(map(tuple, item_a.values[:-1]))]:
+                item_b = level[b]
+                if b <= a or not (item_a.confidence <= maxconf and item_b.confidence <= maxconf
+                                  and item_a.compatible(item_b)):
+                    continue
+                new_item = item_a + item_b
+                variable, label = item_b.values[-1]
+                matching = level_matching[a] * memberships[variable][label]
+                conf_divisor = matching.sum()
+                support = matching[in_class].sum() / N
+                confidence = 0 if conf_divisor == 0 else support * N / conf_divisor
+                new_item.support = support
+                new_item.confidence = confidence
+                if support > min_support_cj:
+                    # From keel
+                    if confidence <= maxconf:
+                        new_level.append(new_item)
+                        new_matching.append(matching)
+                    # 6. Generate the rules with class c_i on the right-hand side
+                    if confidence > 0.4:
+                        rules.append(new_item)
+        level, level_matching = new_level, new_matching
+    return rules
+
+
+
 # [ex_fuzzy.fuzzy_sets.fuzzyVaraible]
 def stage1(x, y, partitions: list, min_support: float, maxconf: float, max_depth: int):
     depth_max = max_depth
@@ -165,7 +237,29 @@ def stage1(x, y, partitions: list, min_support: float, maxconf: float, max_depth
     N = len(y)
     if isinstance(x, pd.DataFrame):
         x = x.to_numpy()
+    y = np.asarray(y)
 
+    memberships = _all_memberships(x, partitions)
+    if any(m.ndim != 1 for variable in memberships for m in variable):
+        return _stage1_by_levels(x, y, partitions, min_support, maxconf, max_depth)
+
+    Rules = []
+    # Fuzzy Association Rule Extraction For Classification
+    # Foreach class
+    for class_i in classes:
+        in_class = y == class_i
+        min_support_cj = min_support * in_class.sum() / N
+        Rules += _stage1_class(memberships, in_class, class_i, min_support_cj, maxconf, depth_max)
+    return Rules
+
+
+def _stage1_by_levels(x, y, partitions: list, min_support: float, maxconf: float, max_depth: int):
+    """Previous implementation, used for fuzzy sets whose membership is not a single value (type-2)."""
+    depth_max = max_depth
+    classes = np.unique(y)
+    N = len(y)
+    if isinstance(x, pd.DataFrame):
+        x = x.to_numpy()
 
     Rules = []
     # Fuzzy Association Rule Extraction For Classification
